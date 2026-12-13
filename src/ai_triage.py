@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 import requests
+from unidecode import unidecode
 
 
 @dataclass(frozen=True)
@@ -37,20 +38,59 @@ class EmailTriageResult:
     ai_mode: str  # "gemini" | "mock-heuristic"
 
 
-def _extract_region(text: str) -> tuple[str, str]:
-    lower = text.lower()
-    region_rules = (
-        ("małopolsk", "Małopolskie", "Kraków"),
-        ("śląsk", "Śląskie", "Gliwice" if "gliwic" in lower else "Katowice"),
-        ("mazowieck", "Mazowieckie", "Warszawa"),
-        ("wielkopolsk", "Wielkopolskie", "Poznań"),
-        ("dolnośląsk", "Dolnośląskie", "Wrocław"),
-        ("pomorsk", "Pomorskie", "Gdańsk"),
+VOIVODESHIPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
+    ("Dolnośląskie", ("dolnoslask", "wroclaw"), "Wrocław"),
+    ("Kujawsko-Pomorskie", ("kujawsko-pomorsk", "kujawsko pomorsk", "bydgoszcz", "torun"), "Bydgoszcz"),
+    ("Lubelskie", ("lubelsk", "lublin"), "Lublin"),
+    ("Lubuskie", ("lubusk", "zielona gora", "gorzow"), "Zielona Góra"),
+    ("Łódzkie", ("lodzk", "lodz"), "Łódź"),
+    ("Małopolskie", ("malopolsk", "krakow", "tarnow"), "Kraków"),
+    ("Mazowieckie", ("mazowieck", "warszaw", "radom"), "Warszawa"),
+    ("Opolskie", ("opolsk", "opole"), "Opole"),
+    ("Podkarpackie", ("podkarpack", "rzeszow"), "Rzeszów"),
+    ("Podlaskie", ("podlask", "bialystok"), "Białystok"),
+    ("Pomorskie", ("pomorsk", "gdansk", "gdynia"), "Gdańsk"),
+    ("Śląskie", ("slask", "katowic", "gliwic"), "Katowice"),
+    ("Świętokrzyskie", ("swietokrzysk", "kielce"), "Kielce"),
+    ("Warmińsko-Mazurskie", ("warminsko-mazursk", "warminsko mazursk", "olsztyn"), "Olsztyn"),
+    ("Wielkopolskie", ("wielkopolsk", "poznan"), "Poznań"),
+    ("Zachodniopomorskie", ("zachodniopomorsk", "szczecin"), "Szczecin"),
+)
+
+_REGION_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
+    (re.compile(rf"\b{re.escape(token)}\w*\b"), canonical, default_city)
+    for token, canonical, default_city in sorted(
+        (
+            (token, canonical, default_city)
+            for canonical, tokens, default_city in VOIVODESHIPS
+            for token in tokens
+        ),
+        key=lambda item: len(item[0]),
+        reverse=True,
     )
-    for token, woj, county in region_rules:
-        if token in lower:
-            return woj, county
-    return "Mazowieckie", "Warszawa"
+)
+
+
+def _extract_county(text: str, canonical_woj: str, default_city: str) -> str:
+    norm = unidecode(text).lower()
+    if canonical_woj == "Śląskie" and "gliwic" in norm:
+        return "Gliwice"
+    match = re.search(r"\bpow(?:iat|iecie|\.)\s+([a-z0-9-]+)", norm)
+    if match:
+        raw_county = match.group(1)
+        if raw_county.startswith("gliwic"):
+            return "Gliwice"
+        return raw_county.capitalize()
+    return default_city
+
+
+def _extract_region(text: str) -> tuple[str, str]:
+    norm = unidecode(text).lower()
+    for pattern, canonical, default_city in _REGION_PATTERNS:
+        if pattern.search(norm):
+            county = _extract_county(text, canonical, default_city)
+            return canonical, county
+    return "", ""
 
 
 def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
@@ -133,6 +173,9 @@ def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
     if "używan" in full_text or "wynajem" in full_text:
         flags.append("EXCLUDED_TYPE")
         score = max(10, score - 50)
+
+    if not woj:
+        flags.append("REGION_UNKNOWN")
 
     buyer = sender.split("@")[-1].split(".")[0].replace("-", " ").title() if "@" in sender else "Unknown Buyer"
 

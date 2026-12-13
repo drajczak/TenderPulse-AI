@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.ai_triage import analyze_email
@@ -84,3 +85,39 @@ def test_demo_pipeline_and_webhook():
     body = resp.json()
     assert body["accepted"] is True
     assert body["sheet_row"]["PH"] == "JK"
+
+
+@pytest.mark.parametrize(
+    ("text_snippet", "expected_woj", "expected_county", "expect_unknown"),
+    [
+        ("Realizacja: woj. dolnośląskie.", "Dolnośląskie", "Wrocław", False),
+        ("Miejsce: województwo śląskie, powiat gliwicki.", "Śląskie", "Gliwice", False),
+        ("Lokalizacja: zachodniopomorskie.", "Zachodniopomorskie", "Szczecin", False),
+        ("Dostawa na terenie pomorskiego.", "Pomorskie", "Gdańsk", False),
+        ("Projekt realizowany w kujawsko-pomorskim.", "Kujawsko-Pomorskie", "Bydgoszcz", False),
+        ("Obszar: warmińsko-mazurskie.", "Warmińsko-Mazurskie", "Olsztyn", False),
+        ("Dostawa w mazowieckiem, pow. radom.", "Mazowieckie", "Radom", False),
+        ("Dostawa koparki bez wskazanej lokalizacji.", "", "", True),
+    ],
+)
+def test_region_extraction_all_voivodeships_and_unknown(
+    text_snippet: str,
+    expected_woj: str,
+    expected_county: str,
+    expect_unknown: bool,
+):
+    res = analyze_email(
+        {
+            "message_id": "reg-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 20t",
+            "body": f"{text_snippet} Termin: 2026-12-28.",
+        },
+        force_mock=True,
+    )
+    assert res.voivodeship == expected_woj
+    assert res.county == expected_county
+    if expect_unknown:
+        assert "REGION_UNKNOWN" in res.risk_flags
+    else:
+        assert "REGION_UNKNOWN" not in res.risk_flags
