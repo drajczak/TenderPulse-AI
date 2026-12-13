@@ -64,6 +64,7 @@ def test_region_extraction_all_voivodeships_and_unknown(
             "from": "buyer@example.com",
             "subject": "Zapytanie ofertowe: koparka 20t",
             "body": f"{text_snippet} Termin: 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -111,6 +112,7 @@ def test_budget_extraction_pln_and_eur(
             "from": "buyer@example.com",
             "subject": "Zapytanie ofertowe: koparka 22t",
             "body": f"Woj. mazowieckie. {budget_text} Termin: 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -126,6 +128,7 @@ def test_deadline_prefers_cue_window_over_publication_date() -> None:
             "from": "buyer@example.com",
             "subject": "Przetarg na koparkę",
             "body": "Ogłoszono dnia 01.12.2026 w woj. małopolskim. Termin składania ofert: 22.12.2026.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -219,6 +222,7 @@ def test_wozidla_category_and_cpv() -> None:
             "from": "kopalnia@example.com",
             "subject": "Zapytanie ofertowe: wozidło technologiczne 30t",
             "body": "Dostawa w woj. dolnośląskim. Termin: 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -234,6 +238,7 @@ def test_heuristic_triage_exclusions_and_warranty_mock() -> None:
             "from": "buyer@example.com",
             "subject": "Zapytanie ofertowe: wynajem ładowarki kołowej",
             "body": "Wynajem na 3 miesiące w woj. mazowieckim. Termin: 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -250,6 +255,7 @@ def test_heuristic_triage_exclusions_and_warranty_mock() -> None:
                 "Miejsce realizacji: Kraków, woj. małopolskie. "
                 "Prosimy o informacje o warunkach gwarancji serwisowej. Termin: 2026-12-22."
             ),
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )

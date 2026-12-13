@@ -19,6 +19,7 @@ def test_webhook_auth_and_force_mock_ignored(monkeypatch: pytest.MonkeyPatch) ->
         "from": "przetargi@infra-budowa.example",
         "subject": "Zaproszenie do złożenia oferty: koparka 22t",
         "body": "Realizacja: Warszawa, woj. mazowieckie. Termin 2026-12-28.",
+        "received_at": "2026-12-13T09:00:00Z",
     }
 
     monkeypatch.delenv("TENDERPULSE_WEBHOOK_SECRET", raising=False)
@@ -72,6 +73,7 @@ def test_process_email_and_digest_endpoints(
             "from": "przetargi@infra-budowa.example",
             "subject": "Zaproszenie do złożenia oferty: koparka 22t",
             "body": "Realizacja: Warszawa, woj. mazowieckie. Termin 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
     )
     assert resp.status_code == 200

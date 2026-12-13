@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
+import time_machine
 from openpyxl import Workbook
 
 from src.pipeline import (
@@ -150,3 +151,29 @@ def test_excel_datetime_deadline_and_multi_cpv_dedup(
     merged = deduplicate_tenders(excel_items + [aligned_email])
     assert len(merged) == 1
     assert merged[0].source == "excel_digest+direct_rfp_ai (mock-heuristic)"
+
+
+@time_machine.travel(datetime(2027, 6, 1, 12, 0, tzinfo=timezone.utc))
+def test_pipeline_and_dedup_independent_of_wall_clock_date(
+    project_root: Path,
+    tmp_path: Path,
+    regions_map: dict[str, dict[str, str]],
+    team_roster: dict[str, dict[str, str]],
+) -> None:
+    out_dir = tmp_path / "future_output"
+    digest_path = tmp_path / "future_digest.xlsx"
+    summary = run_demo_pipeline(
+        project_root,
+        force_mock=True,
+        output_dir=out_dir,
+        digest_path=digest_path,
+    )
+    assert summary["excel_accepted"] == 3
+    assert summary["ai_rfp_accepted"] == 2
+    assert summary["total_unique"] == 5
+
+    test_excel_datetime_deadline_and_multi_cpv_dedup(
+        tmp_path,
+        regions_map,
+        team_roster,
+    )
