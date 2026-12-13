@@ -110,13 +110,34 @@ VOIVODESHIPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("Zachodniopomorskie", ("zachodniopomorsk", "szczecin"), "Szczecin"),
 )
 
-_REGION_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
+_CITY_SUFFIX_RE = r"(?:a|e|i|u|y|ie|ia|iu|em|iem|ach|om)?"
+
+def _is_voivodeship_token(token: str, tokens: tuple[str, ...]) -> bool:
+    return token == tokens[0] or (" " in token and ("pomorsk" in token or "mazursk" in token))
+
+
+_VOIVODESHIP_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
     (re.compile(rf"\b{re.escape(token)}\w*\b"), canonical, default_city)
     for token, canonical, default_city in sorted(
         (
             (token, canonical, default_city)
             for canonical, tokens, default_city in VOIVODESHIPS
             for token in tokens
+            if _is_voivodeship_token(token, tokens)
+        ),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+)
+
+_CITY_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
+    (re.compile(rf"\b{re.escape(token)}{_CITY_SUFFIX_RE}\b"), canonical, default_city)
+    for token, canonical, default_city in sorted(
+        (
+            (token, canonical, default_city)
+            for canonical, tokens, default_city in VOIVODESHIPS
+            for token in tokens
+            if not _is_voivodeship_token(token, tokens)
         ),
         key=lambda item: len(item[0]),
         reverse=True,
@@ -139,10 +160,11 @@ def _extract_county(text: str, canonical_woj: str, default_city: str) -> str:
 
 def _extract_region(text: str) -> tuple[str, str]:
     norm = unidecode(text).lower()
-    for pattern, canonical, default_city in _REGION_PATTERNS:
-        if pattern.search(norm):
-            county = _extract_county(text, canonical, default_city)
-            return canonical, county
+    for pattern_group in (_VOIVODESHIP_PATTERNS, _CITY_PATTERNS):
+        for pattern, canonical, default_city in pattern_group:
+            if pattern.search(norm):
+                county = _extract_county(text, canonical, default_city)
+                return canonical, county
     return "", ""
 
 

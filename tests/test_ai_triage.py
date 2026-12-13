@@ -46,6 +46,9 @@ def test_ai_triage_mock_fallback_and_noise_rejection() -> None:
         ("Projekt realizowany w kujawsko-pomorskim.", "Kujawsko-Pomorskie", "Bydgoszcz", False),
         ("Obszar: warmińsko-mazurskie.", "Warmińsko-Mazurskie", "Olsztyn", False),
         ("Dostawa w mazowieckiem, pow. radom.", "Mazowieckie", "Radom", False),
+        ("Tarnowskie Góry, woj. śląskie.", "Śląskie", "Katowice", False),
+        ("Radomsko, woj. łódzkie.", "Łódzkie", "Łódź", False),
+        ("Dostawa do Tarnowa.", "Małopolskie", "Kraków", False),
         ("Dostawa koparki bez wskazanej lokalizacji.", "", "", True),
     ],
 )
