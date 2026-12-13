@@ -11,7 +11,8 @@ import logging
 import os
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 
 import requests
@@ -205,6 +206,23 @@ def _extract_budget(text: str) -> tuple[int | None, str | None]:
     return amount, currency
 
 
+def _parse_received_at(raw: str) -> date | None:
+    """Parse received_at from ISO-8601 (with Z or offset), YYYY-MM-DD, or RFC 2822."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    iso_candidate = f"{cleaned[:-1]}+00:00" if cleaned.endswith("Z") else cleaned
+    try:
+        return datetime.fromisoformat(iso_candidate).date()
+    except ValueError:
+        pass
+    try:
+        parsed_rfc = parsedate_to_datetime(cleaned)
+        return parsed_rfc.date()
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
 def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> EmailTriageResult:
     """Apply deterministic risk flags and exclusion checks across both Gemini and heuristic paths."""
     if result.classification != "DIRECT_RFP_INVITATION":
@@ -225,14 +243,26 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
         if "SHORT_DEADLINE" not in flags:
             flags.append("SHORT_DEADLINE")
     elif result.submission_deadline:
+        raw_received = str(email_payload.get("received_at") or "").strip()
+        ref_date = _parse_received_at(raw_received)
+        if ref_date is None:
+            if raw_received:
+                logger.debug(
+                    "Could not parse received_at=%r for message_id=%s; using UTC today",
+                    raw_received,
+                    result.message_id,
+                )
+            ref_date = datetime.now(timezone.utc).date()
         try:
-            ref_raw = str(email_payload.get("received_at") or datetime.now(timezone.utc).date().isoformat())
-            ref_date = datetime.fromisoformat(ref_raw).date()
-            dl_date = datetime.strptime(result.submission_deadline, "%Y-%m-%d").date()
+            dl_date = date.fromisoformat(result.submission_deadline)
             if (dl_date - ref_date).days <= 5 and "SHORT_DEADLINE" not in flags:
                 flags.append("SHORT_DEADLINE")
         except ValueError:
-            pass
+            logger.debug(
+                "Invalid submission_deadline=%r for message_id=%s",
+                result.submission_deadline,
+                result.message_id,
+            )
 
     if not result.voivodeship and "REGION_UNKNOWN" not in flags:
         flags.append("REGION_UNKNOWN")

@@ -252,3 +252,26 @@ def test_heuristic_triage_exclusions_and_warranty_mock() -> None:
     )
     assert warranty_rfp.is_relevant is True
     assert "EXCLUDED_TYPE" not in warranty_rfp.risk_flags
+
+
+@pytest.mark.parametrize(
+    "received_at",
+    [
+        "2026-12-13T09:00:00Z",
+        "2026-12-13T09:00:00+02:00",
+        "2026-12-13",
+        "Sun, 13 Dec 2026 09:00:00 +0100",
+    ],
+)
+def test_received_at_formats_trigger_short_deadline(received_at: str) -> None:
+    res = analyze_email(
+        {
+            "message_id": "rec-fmt-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 22t",
+            "body": "Dostawa w woj. mazowieckim. Termin składania ofert: 2026-12-15.",
+            "received_at": received_at,
+        },
+        force_mock=True,
+    )
+    assert "SHORT_DEADLINE" in res.risk_flags
