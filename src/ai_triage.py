@@ -44,10 +44,19 @@ class GeminiTriagePayload(BaseModel):
     submission_deadline: str = ""
     estimated_budget_amount: int | None = None
     estimated_budget_currency: Literal["PLN", "EUR"] | None = None
+    estimated_budget_eur: int | None = None
     cpv_guess: str = ""
     win_probability_score: int = Field(ge=0, le=100)
     risk_flags: list[str] = Field(default_factory=list)
     recommended_action: str = ""
+
+    @field_validator("risk_flags", mode="before")
+    @classmethod
+    def _coerce_risk_flags(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return [cleaned] if cleaned else []
+        return value
 
     @field_validator("submission_deadline")
     @classmethod
@@ -398,9 +407,13 @@ def analyze_email(email_payload: dict[str, Any], force_mock: bool = False) -> Em
         raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
         validated = GeminiTriagePayload.model_validate(json.loads(raw_text))
         parsed_eur = (
-            validated.estimated_budget_amount
-            if validated.estimated_budget_currency == "EUR"
-            else None
+            validated.estimated_budget_eur
+            if validated.estimated_budget_eur is not None
+            else (
+                validated.estimated_budget_amount
+                if validated.estimated_budget_currency == "EUR"
+                else None
+            )
         )
         result = EmailTriageResult(
             message_id=str(email_payload.get("message_id", "msg-unknown")),
