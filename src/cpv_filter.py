@@ -32,6 +32,7 @@ EXCLUSION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("czesci zamienn\\w*", re.compile(r"\bczesci\s+zamienn\w*\b")),
     ("napraw\\w*", re.compile(r"\bnapraw\w*\b")),
     ("uslug\\w* serwisow\\w*", re.compile(r"\buslug\w*\s+serwisow\w*\b")),
+    ("serwisowani\\w*", re.compile(r"\bserwisowani\w*\b")),
     ("swiadczeni\\w* uslug serwis\\w*", re.compile(r"\bswiadczeni\w*\s+uslug\s+serwis\w*\b")),
     ("przeglad\\w* (okresow|techniczn)\\w*", re.compile(r"\bprzeglad\w*\s+(?:okresow|techniczn)\w*\b")),
     ("olej\\w*", re.compile(r"\bolej\w*\b")),
@@ -71,6 +72,9 @@ def find_exclusion_reason(text: str) -> str | None:
         if pattern.search(norm):
             return label
     return None
+
+
+find_exclusion = find_exclusion_reason
 
 
 def detect_cpv_flags(text: str) -> tuple[str, ...]:

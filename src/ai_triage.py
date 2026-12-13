@@ -228,17 +228,29 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
     if not result.voivodeship and "REGION_UNKNOWN" not in flags:
         flags.append("REGION_UNKNOWN")
 
-    if find_exclusion_reason(combined_raw) is not None:
+    is_relevant = result.is_relevant
+    recommended_action = result.recommended_action
+
+    excl_reason = find_exclusion_reason(combined_raw)
+    if excl_reason is not None:
         if "EXCLUDED_TYPE" not in flags:
             flags.append("EXCLUDED_TYPE")
-        if result.ai_mode == "gemini":
-            score = max(10, score - 50)
+        if result.ai_mode != "gemini":
+            is_relevant = False
+            recommended_action = f"Reject / skip: excluded tender type ({excl_reason})"
+        score = max(10, score - 50)
 
     for cpv_flag in detect_cpv_flags(combined_raw):
         if cpv_flag not in flags:
             flags.append(cpv_flag)
 
-    return replace(result, win_probability_score=score, risk_flags=tuple(flags))
+    return replace(
+        result,
+        is_relevant=is_relevant,
+        win_probability_score=score,
+        risk_flags=tuple(flags),
+        recommended_action=recommended_action,
+    )
 
 
 def _heuristic_triage(
