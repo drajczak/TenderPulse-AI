@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/nordic-heavy-logo.jpg" alt="Nordic Heavy Equipment" width="140" />
+</p>
+
 # TenderPulse AI — Event-Driven Tender & RFP Intelligence
 
 > **Anonymized public portfolio demo** modeled on a production heavy-machinery tender automation system (using synthetic company data for *Nordic Heavy Equipment Sp. z o.o.*).
