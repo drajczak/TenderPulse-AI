@@ -15,7 +15,8 @@
         },
         "options": {
           "downloadAttachments": true
-        }
+        },
+        "simple": false
       },
       "id": "gmail-trigger",
       "name": "Gmail Trigger (New Tender / RFP)",
@@ -38,7 +39,7 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ message_id: $json.id, from: $json.from, subject: $json.subject, body: $json.textPlain || $json.snippet, received_at: $json.date, has_attachments: Boolean($json.attachments && $json.attachments.length) }) }}",
+        "jsonBody": "={{ JSON.stringify({ message_id: $json.id, from: $json.from?.value?.[0]?.address || $json.from?.text || '', subject: $json.subject || '', body: $json.text || $json.snippet || '', received_at: $json.date, has_attachments: Object.keys($binary || {}).length > 0 }) }}",
         "options": {}
       },
       "id": "ai-triage-http",
@@ -92,12 +93,12 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict"
+            "typeValidation": "loose"
           },
           "conditions": [
             {
               "id": "digest-check",
-              "leftValue": "={{ $json.next_step }}",
+              "leftValue": "={{ $json.next_step ?? '' }}",
               "rightValue": "",
               "operator": {
                 "type": "string",
@@ -112,8 +113,18 @@
       "id": "if-digest",
       "name": "Is Excel Digest?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 2.2,
       "position": [700, 520]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => ({ json: item.json, binary: $('Gmail Trigger (New Tender / RFP)').item.binary }));"
+      },
+      "id": "reattach-digest-binary",
+      "name": "Reattach Digest Binary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [830, 520]
     },
     {
       "parameters": {
@@ -183,7 +194,7 @@
         "subject": "={{ '[TenderPulse AI] ' + $json.triage.title }}",
         "message": "={{ 'Assigned PH: ' + $json.routing.ph_name + ' | Win Score: ' + $json.triage.win_probability_score + '/100 | Deadline: ' + ($json.triage.submission_deadline || 'brak terminu') }}",
         "options": {
-          "toList": "={{ $json.routing.ph_email }}",
+          "sendTo": "={{ $json.routing.ph_email }}",
           "ccList": "={{ $json.routing.cc_emails.join(',') }}"
         }
       },
@@ -252,6 +263,17 @@
       ]
     },
     "Is Excel Digest?": {
+      "main": [
+        [
+          {
+            "node": "Reattach Digest Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reattach Digest Binary": {
       "main": [
         [
           {

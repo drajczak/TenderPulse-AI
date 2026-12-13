@@ -65,7 +65,7 @@ pytest -v
    ```
 2. **Authentication:** If `TENDERPULSE_WEBHOOK_SECRET` is set, non-empty, and not `"change-me-in-production"`, both `POST /webhook/process-email` and `POST /webhook/process-digest` require a matching `X-Webhook-Secret` header (validated with `hmac.compare_digest`, returning HTTP `401` on mismatch or missing header). When unset or left at the placeholder, endpoints remain open so local demos and tests run without configuration. `/health` is always public.
 3. **Mock / Gemini Mode:** Set `GEMINI_API_KEY` in `.env` for live Gemini triage, or leave it empty / set `TENDERPULSE_FORCE_MOCK=1` for deterministic offline analysis.
-4. Import [`n8n/tenderpulse_workflow.json`](n8n/tenderpulse_workflow.json) into n8n and set `TENDERPULSE_WEBHOOK_SECRET`, `TENDERPULSE_API_URL`, and `GOOGLE_SHEETS_ID` in n8n environment variables.
+4. Import [`n8n/tenderpulse_workflow.json`](n8n/tenderpulse_workflow.json) into n8n, set `TENDERPULSE_WEBHOOK_SECRET`, `TENDERPULSE_API_URL`, and `GOOGLE_SHEETS_ID` in n8n environment variables, and test the workflow on one real email after connecting your Gmail and Google Sheets credentials.
 
 ---
 
