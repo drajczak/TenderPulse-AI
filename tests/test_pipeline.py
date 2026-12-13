@@ -62,7 +62,9 @@ def test_ai_triage_mock_fallback_and_noise_rejection():
     assert noise_res.classification == "IRRELEVANT"
 
 
-def test_demo_pipeline_and_webhook():
+def test_demo_pipeline_and_webhook(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", "test-secret-123")
+    monkeypatch.setenv("TENDERPULSE_FORCE_MOCK", "1")
     summary = run_demo_pipeline(PROJECT_ROOT, force_mock=True)
     assert summary["excel_accepted"] == 3
     assert summary["ai_rfp_accepted"] == 2
@@ -73,18 +75,61 @@ def test_demo_pipeline_and_webhook():
     client = TestClient(app)
     resp = client.post(
         "/webhook/process-email",
+        headers={"X-TenderPulse-Secret": "test-secret-123"},
         json={
             "message_id": "wh-001",
             "from": "przetargi@infra-budowa.example",
             "subject": "Zaproszenie do złożenia oferty: koparka 22t",
             "body": "Realizacja: Warszawa, woj. mazowieckie. Termin 2026-12-28.",
-            "force_mock": True,
         },
     )
     assert resp.status_code == 200
     body = resp.json()
     assert body["accepted"] is True
     assert body["sheet_row"]["PH"] == "JK"
+
+
+def test_webhook_auth_and_force_mock_ignored(monkeypatch: pytest.MonkeyPatch):
+    client = TestClient(app)
+    payload = {
+        "message_id": "wh-auth",
+        "from": "przetargi@infra-budowa.example",
+        "subject": "Zaproszenie do złożenia oferty: koparka 22t",
+        "body": "Realizacja: Warszawa, woj. mazowieckie. Termin 2026-12-28.",
+    }
+
+    monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", "change-me-in-production")
+    monkeypatch.delenv("TENDERPULSE_ALLOW_INSECURE", raising=False)
+    assert client.post("/webhook/process-email", json=payload).status_code == 503
+
+    monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", "super-secret")
+    assert client.post("/webhook/process-email", json=payload).status_code == 401
+    assert (
+        client.post(
+            "/webhook/process-email",
+            headers={"X-TenderPulse-Secret": "wrong"},
+            json=payload,
+        ).status_code
+        == 401
+    )
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
+    monkeypatch.delenv("TENDERPULSE_FORCE_MOCK", raising=False)
+    called_gemini = False
+
+    def fake_post(*args, **kwargs):
+        nonlocal called_gemini
+        called_gemini = True
+        raise RuntimeError("network blocked in test")
+
+    monkeypatch.setattr("src.ai_triage.requests.post", fake_post)
+    ok = client.post(
+        "/webhook/process-email",
+        headers={"X-TenderPulse-Secret": "super-secret"},
+        json={**payload, "force_mock": True},
+    )
+    assert ok.status_code == 200
+    assert called_gemini is True
 
 
 @pytest.mark.parametrize(

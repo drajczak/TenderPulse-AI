@@ -62,8 +62,9 @@ pytest -v
 
 1. Start the FastAPI webhook server:
    ```bash
-   uvicorn src.webhook_server:app --host 0.0.0.0 --port 8088
+   uvicorn src.webhook_server:app --host 127.0.0.1 --port 8088
    ```
+   All webhook endpoints require the `X-TenderPulse-Secret` header matching `TENDERPULSE_WEBHOOK_SECRET` (returns `503` if unset/placeholder unless `TENDERPULSE_ALLOW_INSECURE=1`).
 2. Import [`n8n/tenderpulse_workflow.json`](n8n/tenderpulse_workflow.json) into your n8n instance.
 3. Configure `GEMINI_API_KEY` in `.env` (optional — without it, the engine uses a deterministic offline heuristic analyzer so demos and CI always succeed).
 
