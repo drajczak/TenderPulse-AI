@@ -135,9 +135,11 @@ def test_webhook_auth_and_force_mock_ignored(monkeypatch: pytest.MonkeyPatch):
     called_gemini = False
 
     def fake_post(*args, **kwargs):
+        import requests as req_lib
+
         nonlocal called_gemini
         called_gemini = True
-        raise RuntimeError("network blocked in test")
+        raise req_lib.RequestException("network blocked in test")
 
     monkeypatch.setattr("src.ai_triage.requests.post", fake_post)
     ok = client.post(
@@ -356,3 +358,85 @@ def test_deadline_prefers_cue_window_over_publication_date():
         force_mock=True,
     )
     assert res.submission_deadline == "2026-12-22"
+
+
+def test_gemini_integration_validation_and_fallback(monkeypatch: pytest.MonkeyPatch):
+    import json
+    import requests as req_lib
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-gemini-key")
+    email = {
+        "message_id": "gem-1",
+        "from": "buyer@example.com",
+        "subject": "Zapytanie ofertowe: spycharka gąsienicowa",
+        "body": "Dostawa w woj. mazowieckim. Termin: 2026-12-15.",
+        "received_at": "2026-12-13T09:00:00Z",
+    }
+
+    captured_urls: list[str] = []
+    captured_headers: list[dict[str, str]] = []
+
+    class FakeResp:
+        def __init__(self, payload: dict):
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {
+                "candidates": [
+                    {"content": {"parts": [{"text": json.dumps(self._payload)}]}}
+                ]
+            }
+
+    def fake_ok(url: str, headers: dict, **kwargs):
+        captured_urls.append(url)
+        captured_headers.append(headers)
+        return FakeResp(
+            {
+                "classification": "DIRECT_RFP_INVITATION",
+                "is_relevant": True,
+                "buyer_name": "Buyer Sp. z o.o.",
+                "title": "Zapytanie ofertowe: spycharka gąsienicowa",
+                "equipment_category": "maszyny_ziemne",
+                "voivodeship": "Mazowieckie",
+                "county": "Warszawa",
+                "submission_deadline": "2026-12-15",
+                "estimated_budget_amount": 500000,
+                "estimated_budget_currency": "PLN",
+                "cpv_guess": "43210000-8",
+                "win_probability_score": 82,
+                "risk_flags": [],
+                "recommended_action": "Quote",
+            }
+        )
+
+    monkeypatch.setattr("src.ai_triage.requests.post", fake_ok)
+    ok_res = analyze_email(email, force_mock=False)
+    assert ok_res.ai_mode == "gemini"
+    assert ok_res.equipment_category == "maszyny_ziemne"
+    assert "SHORT_DEADLINE" in ok_res.risk_flags
+    assert "secret-gemini-key" not in captured_urls[0]
+    assert captured_headers[0]["x-goog-api-key"] == "secret-gemini-key"
+
+    def fake_bad_category(url: str, headers: dict, **kwargs):
+        return FakeResp(
+            {
+                "classification": "DIRECT_RFP_INVITATION",
+                "is_relevant": True,
+                "equipment_category": "invalid_cat",
+                "win_probability_score": 50,
+            }
+        )
+
+    monkeypatch.setattr("src.ai_triage.requests.post", fake_bad_category)
+    bad_cat_res = analyze_email(email, force_mock=False)
+    assert bad_cat_res.ai_mode == "heuristic-fallback"
+
+    def fake_timeout(*args, **kwargs):
+        raise req_lib.Timeout("timed out")
+
+    monkeypatch.setattr("src.ai_triage.requests.post", fake_timeout)
+    timeout_res = analyze_email(email, force_mock=False)
+    assert timeout_res.ai_mode == "heuristic-fallback"
