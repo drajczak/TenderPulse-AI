@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from unidecode import unidecode
 
@@ -32,7 +33,7 @@ def slugify(text: str) -> str:
     return unidecode(cleaned).lower().strip()
 
 
-def load_json(path: Path) -> dict:
+def load_json(path: Path) -> Any:
     with path.open("r", encoding="utf-8") as handle:
         return json.load(handle)
 

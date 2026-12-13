@@ -21,7 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REGIONS_MAP = load_json(PROJECT_ROOT / "data" / "mock_regions.json")
 TEAM_ROSTER = load_json(PROJECT_ROOT / "data" / "mock_team.json")
 
-_PLACEHOLDER_SECRET = "change-me-in-production"
+_PLACEHOLDER_SECRET = "change-me-in-production"  # noqa: S105
 _MAX_DIGEST_BYTES = 10 * 1024 * 1024  # 10 MB
 
 app = FastAPI(

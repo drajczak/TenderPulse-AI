@@ -28,7 +28,7 @@ def team_roster(project_root: Path) -> dict[str, dict[str, str]]:
 
 @pytest.fixture()
 def authed_client(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, dict[str, str]]:
-    secret = "test-secret-123"
+    secret = "test-secret-123"  # noqa: S105
     monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", secret)
     monkeypatch.setenv("TENDERPULSE_FORCE_MOCK", "1")
     return TestClient(app), {"X-TenderPulse-Secret": secret}

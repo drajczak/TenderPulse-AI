@@ -30,7 +30,10 @@ def main() -> None:
         print("✅ TenderPulse AI (--mock) completed:")
         print(json.dumps(summary, indent=2, ensure_ascii=False))
     else:
-        print("ℹ️  No live credentials configured. Run with `--mock` for local demo or start `uvicorn src.webhook_server:app`.")
+        print(
+            "ℹ️  No live credentials configured. Run with `--mock` for local demo "
+            "or start `uvicorn src.webhook_server:app`."
+        )
 
 
 if __name__ == "__main__":

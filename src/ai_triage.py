@@ -311,7 +311,10 @@ def _heuristic_triage(
     budget_amount, budget_currency = _extract_budget(f"{subject}\n{body}")
     budget_eur = budget_amount if budget_currency == "EUR" else None
 
-    buyer = sender.split("@")[-1].split(".")[0].replace("-", " ").title() if "@" in sender else "Unknown Buyer"
+    if "@" in sender:
+        buyer = sender.split("@")[-1].split(".")[0].replace("-", " ").title()
+    else:
+        buyer = "Unknown Buyer"
 
     base = EmailTriageResult(
         message_id=msg_id,
@@ -379,7 +382,11 @@ def analyze_email(email_payload: dict[str, Any], force_mock: bool = False) -> Em
         resp.raise_for_status()
         raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
         validated = GeminiTriagePayload.model_validate(json.loads(raw_text))
-        parsed_eur = validated.estimated_budget_amount if validated.estimated_budget_currency == "EUR" else None
+        parsed_eur = (
+            validated.estimated_budget_amount
+            if validated.estimated_budget_currency == "EUR"
+            else None
+        )
         result = EmailTriageResult(
             message_id=str(email_payload.get("message_id", "msg-unknown")),
             classification=validated.classification,
