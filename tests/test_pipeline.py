@@ -313,3 +313,46 @@ def test_cross_source_deduplication_and_merge():
 
     distinct = deduplicate_tenders([excel_item, different_deadline])
     assert len(distinct) == 2
+
+
+@pytest.mark.parametrize(
+    ("budget_text", "expected_amount", "expected_currency", "expected_eur"),
+    [
+        ("Budżet: 420 000 EUR netto.", 420000, "EUR", 420000),
+        ("Wartość szacunkowa: 420.000,00 zł brutto.", 420000, "PLN", None),
+        ("Budżet: 1 250 000 PLN.", 1250000, "PLN", None),
+        ("Szacowany koszt: 1,2 mln zł netto.", 1200000, "PLN", None),
+        ("Kwota: 850 tys. zł.", 850000, "PLN", None),
+    ],
+)
+def test_budget_extraction_pln_and_eur(
+    budget_text: str,
+    expected_amount: int,
+    expected_currency: str,
+    expected_eur: int | None,
+):
+    res = analyze_email(
+        {
+            "message_id": "b-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 22t",
+            "body": f"Woj. mazowieckie. {budget_text} Termin: 2026-12-28.",
+        },
+        force_mock=True,
+    )
+    assert res.estimated_budget_amount == expected_amount
+    assert res.estimated_budget_currency == expected_currency
+    assert res.estimated_budget_eur == expected_eur
+
+
+def test_deadline_prefers_cue_window_over_publication_date():
+    res = analyze_email(
+        {
+            "message_id": "d-1",
+            "from": "buyer@example.com",
+            "subject": "Przetarg na koparkę",
+            "body": "Ogłoszono dnia 01.12.2026 w woj. małopolskim. Termin składania ofert: 22.12.2026.",
+        },
+        force_mock=True,
+    )
+    assert res.submission_deadline == "2026-12-22"

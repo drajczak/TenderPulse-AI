@@ -32,6 +32,8 @@ class EmailTriageResult:
     voivodeship: str
     county: str
     submission_deadline: str
+    estimated_budget_amount: int | None
+    estimated_budget_currency: str | None
     estimated_budget_eur: int | None
     cpv_guess: str
     win_probability_score: int
@@ -95,6 +97,66 @@ def _extract_region(text: str) -> tuple[str, str]:
     return "", ""
 
 
+_DEADLINE_CUE_RE = re.compile(
+    r"(?:termin\s+skladania(?:\s+ofert)?|termin\s*:|do\s+dnia|nie\s+pozniej\s+niz|oferty\s+nalezy\s+zlozyc)"
+)
+_DATE_RE = re.compile(r"\b(20\d{2}-\d{2}-\d{2}|\d{2}[.-]\d{2}[.-]20\d{2})\b")
+_BUDGET_RE = re.compile(
+    r"(\d[\d .\u00a0]*(?:,\d+)?)"
+    r"(?:[ \u00a0]+(mln|tys\.?))?"
+    r"[ \u00a0]*(eur|pln|zl)"
+    r"(?:[ \u00a0]+(?:netto|brutto))?",
+    re.IGNORECASE,
+)
+
+
+def _normalize_date(raw_date: str) -> str:
+    if re.match(r"^20\d{2}-\d{2}-\d{2}$", raw_date):
+        return raw_date
+    sep = "." if "." in raw_date else "-"
+    day, month, year = raw_date.split(sep)
+    return f"{year}-{month}-{day}"
+
+
+def _extract_deadline(text: str) -> str:
+    norm = unidecode(text).lower()
+    for cue in _DEADLINE_CUE_RE.finditer(norm):
+        window = norm[cue.end() : cue.end() + 60]
+        match = _DATE_RE.search(window)
+        if match:
+            return _normalize_date(match.group(1))
+    first_match = _DATE_RE.search(norm)
+    return _normalize_date(first_match.group(1)) if first_match else ""
+
+
+def _extract_budget(text: str) -> tuple[int | None, str | None]:
+    norm = unidecode(text).lower()
+    match = _BUDGET_RE.search(norm)
+    if not match:
+        return None, None
+    raw_num, scale, raw_curr = match.groups()
+    cleaned_num = raw_num.replace(" ", "").replace("\u00a0", "")
+    if scale:
+        value = float(cleaned_num.replace(",", "."))
+        multiplier = 1_000_000 if scale.startswith("mln") else 1_000
+        amount = int(round(value * multiplier))
+    else:
+        if "," in cleaned_num and "." in cleaned_num:
+            cleaned_num = cleaned_num.replace(".", "").split(",")[0]
+        elif "," in cleaned_num:
+            cleaned_num = cleaned_num.split(",")[0]
+        elif "." in cleaned_num:
+            parts = cleaned_num.split(".")
+            if all(len(p) == 3 for p in parts[1:]):
+                cleaned_num = "".join(parts)
+            else:
+                cleaned_num = parts[0]
+        amount = int(cleaned_num)
+
+    currency = "EUR" if raw_curr == "eur" else "PLN"
+    return amount, currency
+
+
 def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
     msg_id = str(email_payload.get("message_id", "msg-unknown"))
     subject = str(email_payload.get("subject", ""))
@@ -113,6 +175,8 @@ def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
             voivodeship="",
             county="",
             submission_deadline="",
+            estimated_budget_amount=None,
+            estimated_budget_currency=None,
             estimated_budget_eur=None,
             cpv_guess="43200000-5",
             win_probability_score=70,
@@ -134,6 +198,8 @@ def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
             voivodeship="",
             county="",
             submission_deadline="",
+            estimated_budget_amount=None,
+            estimated_budget_currency=None,
             estimated_budget_eur=None,
             cpv_guess="",
             win_probability_score=0,
@@ -154,11 +220,9 @@ def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
 
     woj, county = _extract_region(full_text)
 
-    deadline_match = re.search(r"(202\d-\d{2}-\d{2})", full_text)
-    deadline = deadline_match.group(1) if deadline_match else ""
-
-    budget_match = re.search(r"(\d[\d\s]{2,})\s*eur", full_text)
-    budget = int(re.sub(r"\s+", "", budget_match.group(1))) if budget_match else None
+    deadline = _extract_deadline(f"{subject}\n{body}")
+    budget_amount, budget_currency = _extract_budget(f"{subject}\n{body}")
+    budget_eur = budget_amount if budget_currency == "EUR" else None
 
     flags: list[str] = []
     if not deadline:
@@ -197,7 +261,9 @@ def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
         voivodeship=woj,
         county=county,
         submission_deadline=deadline,
-        estimated_budget_eur=budget,
+        estimated_budget_amount=budget_amount,
+        estimated_budget_currency=budget_currency,
+        estimated_budget_eur=budget_eur,
         cpv_guess=cpv,
         win_probability_score=score,
         risk_flags=tuple(flags),
@@ -221,7 +287,8 @@ def analyze_email(email_payload: dict[str, Any], force_mock: bool = False) -> Em
         "is_relevant (bool), buyer_name (str), title (str), equipment_category "
         "(koparki | ladowarki | kruszarki_przesiewacze | wozidla | none), "
         "voivodeship (str), county (str), submission_deadline (YYYY-MM-DD), "
-        "estimated_budget_eur (int or null), cpv_guess (str), "
+        "estimated_budget_amount (int or null), estimated_budget_currency (PLN | EUR | null), "
+        "cpv_guess (str), "
         "win_probability_score (0-100 int), risk_flags (list[str]), recommended_action (str).\n\n"
         f"Subject: {email_payload.get('subject', '')}\n"
         f"From: {email_payload.get('from', '')}\n"
@@ -240,6 +307,9 @@ def analyze_email(email_payload: dict[str, Any], force_mock: bool = False) -> Em
         resp.raise_for_status()
         raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
         parsed = json.loads(raw_text)
+        parsed_amount = parsed.get("estimated_budget_amount")
+        parsed_currency = parsed.get("estimated_budget_currency")
+        parsed_eur = parsed_amount if parsed_currency == "EUR" else parsed.get("estimated_budget_eur")
         return EmailTriageResult(
             message_id=str(email_payload.get("message_id", "msg-unknown")),
             classification=parsed.get("classification", "IRRELEVANT"),
@@ -250,7 +320,9 @@ def analyze_email(email_payload: dict[str, Any], force_mock: bool = False) -> Em
             voivodeship=str(parsed.get("voivodeship", "")),
             county=str(parsed.get("county", "")),
             submission_deadline=str(parsed.get("submission_deadline", "")),
-            estimated_budget_eur=parsed.get("estimated_budget_eur"),
+            estimated_budget_amount=parsed_amount,
+            estimated_budget_currency=parsed_currency,
+            estimated_budget_eur=parsed_eur,
             cpv_guess=str(parsed.get("cpv_guess", "")),
             win_probability_score=int(parsed.get("win_probability_score", 0)),
             risk_flags=tuple(parsed.get("risk_flags", [])),
