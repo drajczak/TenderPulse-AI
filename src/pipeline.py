@@ -6,13 +6,14 @@ import csv
 import json
 import re
 from dataclasses import asdict, dataclass, replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
 from unidecode import unidecode
 
-from src.ai_triage import analyze_email
+from src.ai_triage import analyze_email, normalize_date
 from src.cpv_filter import evaluate_tender_row
 from src.mock_generator import create_mock_excel_report
 from src.territorial_mapper import load_json, map_territory, slugify
@@ -21,7 +22,7 @@ from src.territorial_mapper import load_json, map_territory, slugify
 @dataclass(frozen=True)
 class ProcessedTender:
     tender_id: str
-    source: str  # "excel_digest" | "direct_rfp_ai"
+    source: str  # "excel_digest" | "direct_rfp_ai (<ai_mode>)"
     title: str
     category: str
     cpv: str
@@ -60,6 +61,16 @@ def _cell_value(row: tuple[Any, ...], col_idx: dict[str, int], col_name: str) ->
     return str(row[idx] or "").strip() if idx is not None and idx < len(row) else ""
 
 
+def _normalize_excel_deadline(raw_val: Any) -> str:
+    if isinstance(raw_val, datetime):
+        return raw_val.date().isoformat()
+    if isinstance(raw_val, date):
+        return raw_val.isoformat()
+    if isinstance(raw_val, str):
+        return normalize_date(raw_val)
+    return ""
+
+
 def parse_excel_digest(
     xlsx_path: Path,
     regions_map: dict,
@@ -83,10 +94,13 @@ def parse_excel_digest(
         cpv_raw = _cell_value(row, col_idx, "CPV")
         woj = _cell_value(row, col_idx, "Województwo")
         county = _cell_value(row, col_idx, "Powiat")
-        deadline = _cell_value(row, col_idx, "Termin")
+        dl_idx = col_idx.get("Termin")
+        raw_deadline = row[dl_idx] if dl_idx is not None and dl_idx < len(row) else None
+        deadline = _normalize_excel_deadline(raw_deadline)
         link = _cell_value(row, col_idx, "Link")
 
-        check = evaluate_tender_row(title=title, cpv_codes=[cpv_raw])
+        cpv_codes = [code for code in re.split(r"[,;\s]+", cpv_raw) if code]
+        check = evaluate_tender_row(title=title, cpv_codes=cpv_codes)
         if not check.accepted or not check.category:
             continue
 

@@ -111,7 +111,7 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
 
     tender = ProcessedTender(
         tender_id=triage.message_id,
-        source=f"RFP Email ({triage.ai_mode})",
+        source=f"direct_rfp_ai ({triage.ai_mode})",
         title=triage.title,
         category=triage.equipment_category,
         cpv=triage.cpv_guess,

@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
-from src.pipeline import ProcessedTender, deduplicate_tenders, run_demo_pipeline
+from openpyxl import Workbook
+
+from src.pipeline import (
+    ProcessedTender,
+    deduplicate_tenders,
+    parse_excel_digest,
+    process_rfp_emails,
+    run_demo_pipeline,
+)
 
 
 def test_demo_pipeline_uses_tmp_dirs_without_side_effects(
@@ -87,3 +96,57 @@ def test_cross_source_deduplication_and_merge() -> None:
 
     distinct = deduplicate_tenders([excel_item, different_deadline])
     assert len(distinct) == 2
+
+
+def test_excel_datetime_deadline_and_multi_cpv_dedup(
+    tmp_path: Path,
+    regions_map: dict[str, dict[str, str]],
+    team_roster: dict[str, dict[str, str]],
+) -> None:
+    xlsx_path = tmp_path / "custom_digest.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    headers = ["ID", "Tytuł", "CPV", "Województwo", "Powiat", "Termin", "Link"]
+    for col_idx, header in enumerate(headers, start=1):
+        ws.cell(row=9, column=col_idx, value=header)
+    ws.cell(row=10, column=1, value="TP-DT-1")
+    ws.cell(row=10, column=2, value="Dostawa koparki gąsienicowej 25t")
+    ws.cell(row=10, column=3, value="39000000-2, 43261000-0")
+    ws.cell(row=10, column=4, value="Mazowieckie")
+    ws.cell(row=10, column=5, value="Warszawa")
+    ws.cell(row=10, column=6, value=datetime(2026, 12, 28, 0, 0))
+    ws.cell(row=10, column=7, value="https://tenders.example/dt-1")
+    wb.save(xlsx_path)
+
+    excel_items = parse_excel_digest(xlsx_path, regions_map, team_roster)
+    assert len(excel_items) == 1
+    assert excel_items[0].category == "koparki"
+    assert excel_items[0].deadline == "2026-12-28"
+
+    email_items = process_rfp_emails(
+        [
+            {
+                "message_id": "msg-dt-1",
+                "from": "buyer@example.com",
+                "subject": "Zaproszenie do złożenia oferty: koparka gąsienicowa 25t",
+                "body": "Dostawa w Warszawie, woj. mazowieckie. Termin: 2026-12-28.",
+                "received_at": "2026-12-13T09:00:00Z",
+            }
+        ],
+        regions_map,
+        team_roster,
+        force_mock=True,
+    )
+    assert len(email_items) == 1
+    assert email_items[0].source == "direct_rfp_ai (mock-heuristic)"
+
+    # Align title words for fingerprint match
+    aligned_email = ProcessedTender(
+        **{
+            **email_items[0].__dict__,
+            "title": "Zaproszenie do złożenia oferty: koparki gąsienicowej 25t",
+        }
+    )
+    merged = deduplicate_tenders(excel_items + [aligned_email])
+    assert len(merged) == 1
+    assert merged[0].source == "excel_digest+direct_rfp_ai (mock-heuristic)"

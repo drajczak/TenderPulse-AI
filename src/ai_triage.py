@@ -181,7 +181,8 @@ _BUDGET_RE = re.compile(
 )
 
 
-def _normalize_date(raw_date: str) -> str:
+def normalize_date(raw_date: str) -> str:
+    """Normalize YYYY-MM-DD or DD.MM.YYYY / DD-MM-YYYY to ISO YYYY-MM-DD, or '' if invalid."""
     cleaned = raw_date.strip()
     if re.match(r"^20\d{2}-\d{2}-\d{2}$", cleaned):
         iso_candidate = cleaned
@@ -203,9 +204,9 @@ def _extract_deadline(text: str) -> str:
         window = norm[cue.end() : cue.end() + 60]
         match = _DATE_RE.search(window)
         if match:
-            return _normalize_date(match.group(1))
+            return normalize_date(match.group(1))
     first_match = _DATE_RE.search(norm)
-    return _normalize_date(first_match.group(1)) if first_match else ""
+    return normalize_date(first_match.group(1)) if first_match else ""
 
 
 def _extract_budget(text: str) -> tuple[int | None, str | None]:
