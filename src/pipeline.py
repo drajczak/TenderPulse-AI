@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import asdict, dataclass
+import re
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
+from unidecode import unidecode
 
 from src.ai_triage import analyze_email
 from src.cpv_filter import evaluate_tender_row
 from src.mock_generator import create_mock_excel_report
-from src.territorial_mapper import load_json, map_territory
+from src.territorial_mapper import load_json, map_territory, slugify
 
 
 @dataclass(frozen=True)
@@ -158,15 +160,68 @@ def process_rfp_emails(
     return results
 
 
+_FINGERPRINT_NOISE_WORDS = frozenset(
+    {
+        "dostawa",
+        "zakup",
+        "zapytanie",
+        "ofertowe",
+        "zaproszenie",
+        "do",
+        "zlozenia",
+        "oferty",
+        "pilne",
+    }
+)
+
+
+def tender_fingerprint(tender: ProcessedTender) -> str:
+    """Build an approximate cross-source key from normalized title, deadline, and region."""
+    if not tender.deadline:
+        return ""
+    norm_title = re.sub(r"[^a-z0-9\s]", " ", unidecode(tender.title).lower())
+    tokens = [tok for tok in norm_title.split() if tok and tok not in _FINGERPRINT_NOISE_WORDS]
+    if not tokens:
+        return ""
+    return f"{''.join(tokens)}|{tender.deadline}|{slugify(tender.voivodeship)}"
+
+
+def _merge_tenders(primary: ProcessedTender, duplicate: ProcessedTender) -> ProcessedTender:
+    merged_flags = list(dict.fromkeys([*primary.risk_flags, *duplicate.risk_flags]))
+    source_parts = [s for s in dict.fromkeys([primary.source, duplicate.source]) if s]
+    merged_source = "+".join(source_parts)
+    merged_score = primary.win_score if primary.win_score is not None else duplicate.win_score
+    return replace(
+        primary,
+        source=merged_source,
+        win_score=merged_score,
+        risk_flags=merged_flags,
+    )
+
+
 def deduplicate_tenders(items: list[ProcessedTender]) -> list[ProcessedTender]:
-    """Preserve order while removing duplicate tender_id entries."""
-    seen: set[str] = set()
+    """Deduplicate by tender_id or non-empty fingerprint, merging metadata from duplicates."""
     unique: list[ProcessedTender] = []
+    by_id: dict[str, int] = {}
+    by_fp: dict[str, int] = {}
+
     for item in items:
-        if item.tender_id in seen:
+        fp = tender_fingerprint(item)
+        existing_idx = by_id.get(item.tender_id)
+        if existing_idx is None and fp:
+            existing_idx = by_fp.get(fp)
+
+        if existing_idx is not None:
+            unique[existing_idx] = _merge_tenders(unique[existing_idx], item)
             continue
-        seen.add(item.tender_id)
+
+        idx = len(unique)
         unique.append(item)
+        if item.tender_id:
+            by_id[item.tender_id] = idx
+        if fp:
+            by_fp[fp] = idx
+
     return unique
 
 
