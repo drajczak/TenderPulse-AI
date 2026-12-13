@@ -273,7 +273,7 @@ def _heuristic_triage(
         )
 
     rfp_signals = ("zaproszenie", "zapytanie ofertowe", "rfp", "rfq", "ofertę", "przetarg")
-    machinery_signals = ("kopark", "ładowark", "ladowark", "kruszark", "przesiewacz", "wozidł")
+    machinery_signals = ("kopark", "ładowark", "ladowark", "kruszark", "przesiewacz", "wozidł", "wozidl")
     if not (any(s in full_text for s in rfp_signals) and any(m in full_text for m in machinery_signals)):
         return EmailTriageResult(
             message_id=msg_id,
@@ -298,6 +298,9 @@ def _heuristic_triage(
     if "kruszark" in full_text or "przesiewacz" in full_text:
         category, cpv = "kruszarki_przesiewacze", "43410000-8"
         score = 84
+    elif "wozidł" in full_text or "wozidl" in full_text:
+        category, cpv = "wozidla", "34142000-6"
+        score = 79
     elif "ładowark" in full_text or "ladowark" in full_text:
         category, cpv = "ladowarki", "43250000-0"
         score = 78
