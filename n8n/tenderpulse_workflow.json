@@ -31,7 +31,7 @@
         "headerParameters": {
           "parameters": [
             {
-              "name": "X-TenderPulse-Secret",
+              "name": "X-Webhook-Secret",
               "value": "={{$env.TENDERPULSE_WEBHOOK_SECRET}}"
             }
           ]
@@ -123,7 +123,7 @@
         "headerParameters": {
           "parameters": [
             {
-              "name": "X-TenderPulse-Secret",
+              "name": "X-Webhook-Secret",
               "value": "={{$env.TENDERPULSE_WEBHOOK_SECRET}}"
             }
           ]
