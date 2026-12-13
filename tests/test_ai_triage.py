@@ -275,3 +275,32 @@ def test_received_at_formats_trigger_short_deadline(received_at: str) -> None:
         force_mock=True,
     )
     assert "SHORT_DEADLINE" in res.risk_flags
+
+
+def test_past_and_invalid_deadlines() -> None:
+    past = analyze_email(
+        {
+            "message_id": "past-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 22t",
+            "body": "Ogłoszono 01.12.2026. Dostawa w woj. mazowieckim.",
+            "received_at": "2026-12-13",
+        },
+        force_mock=True,
+    )
+    assert past.submission_deadline == ""
+    assert "DEADLINE_UNKNOWN" in past.risk_flags
+    assert "SHORT_DEADLINE" not in past.risk_flags
+
+    invalid = analyze_email(
+        {
+            "message_id": "inv-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 22t",
+            "body": "Dostawa w woj. mazowieckim. Termin: 32.13.2026.",
+            "received_at": "2026-12-13",
+        },
+        force_mock=True,
+    )
+    assert invalid.submission_deadline == ""
+    assert "DEADLINE_UNKNOWN" in invalid.risk_flags

@@ -160,11 +160,19 @@ _BUDGET_RE = re.compile(
 
 
 def _normalize_date(raw_date: str) -> str:
-    if re.match(r"^20\d{2}-\d{2}-\d{2}$", raw_date):
-        return raw_date
-    sep = "." if "." in raw_date else "-"
-    day, month, year = raw_date.split(sep)
-    return f"{year}-{month}-{day}"
+    cleaned = raw_date.strip()
+    if re.match(r"^20\d{2}-\d{2}-\d{2}$", cleaned):
+        iso_candidate = cleaned
+    elif re.match(r"^\d{2}[.-]\d{2}[.-]20\d{2}$", cleaned):
+        sep = "." if "." in cleaned else "-"
+        day, month, year = cleaned.split(sep)
+        iso_candidate = f"{year}-{month}-{day}"
+    else:
+        return ""
+    try:
+        return date.fromisoformat(iso_candidate).isoformat()
+    except ValueError:
+        return ""
 
 
 def _extract_deadline(text: str) -> str:
@@ -235,14 +243,9 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
 
     flags = list(dict.fromkeys(result.risk_flags))
     score = result.win_probability_score
+    submission_deadline = result.submission_deadline
 
-    if not result.submission_deadline and "DEADLINE_UNKNOWN" not in flags:
-        flags.append("DEADLINE_UNKNOWN")
-
-    if "piln" in norm or "krotki termin" in norm:
-        if "SHORT_DEADLINE" not in flags:
-            flags.append("SHORT_DEADLINE")
-    elif result.submission_deadline:
+    if submission_deadline:
         raw_received = str(email_payload.get("received_at") or "").strip()
         ref_date = _parse_received_at(raw_received)
         if ref_date is None:
@@ -254,15 +257,31 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
                 )
             ref_date = datetime.now(timezone.utc).date()
         try:
-            dl_date = date.fromisoformat(result.submission_deadline)
-            if (dl_date - ref_date).days <= 5 and "SHORT_DEADLINE" not in flags:
-                flags.append("SHORT_DEADLINE")
+            dl_date = date.fromisoformat(submission_deadline)
+            if dl_date < ref_date:
+                submission_deadline = ""
+                if "DEADLINE_UNKNOWN" not in flags:
+                    flags.append("DEADLINE_UNKNOWN")
+            elif ("piln" in norm or "krotki termin" in norm) or (dl_date - ref_date).days <= 5:
+                if "SHORT_DEADLINE" not in flags:
+                    flags.append("SHORT_DEADLINE")
         except ValueError:
             logger.debug(
                 "Invalid submission_deadline=%r for message_id=%s",
-                result.submission_deadline,
+                submission_deadline,
                 result.message_id,
             )
+            submission_deadline = ""
+
+    if not submission_deadline:
+        if "DEADLINE_UNKNOWN" not in flags:
+            flags.append("DEADLINE_UNKNOWN")
+        if (
+            not result.submission_deadline
+            and ("piln" in norm or "krotki termin" in norm)
+            and "SHORT_DEADLINE" not in flags
+        ):
+            flags.append("SHORT_DEADLINE")
 
     if not result.voivodeship and "REGION_UNKNOWN" not in flags:
         flags.append("REGION_UNKNOWN")
@@ -285,6 +304,7 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
 
     return replace(
         result,
+        submission_deadline=submission_deadline,
         is_relevant=is_relevant,
         win_probability_score=score,
         risk_flags=tuple(flags),
