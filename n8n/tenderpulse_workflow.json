@@ -1,0 +1,135 @@
+{
+  "name": "TenderPulse AI — Event-Driven Email & RFP Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "filters": {
+          "q": "has:attachment OR subject:(zapytanie ofertowe OR zaproszenie OR przetarg OR RFP)"
+        }
+      },
+      "id": "gmail-trigger",
+      "name": "Gmail Trigger (New Tender / RFP)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.1,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.TENDERPULSE_API_URL || 'http://localhost:8088'}}/webhook/process-email",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message_id: $json.id, from: $json.from, subject: $json.subject, body: $json.textPlain || $json.snippet, received_at: $json.date, has_attachments: Boolean($json.attachments && $json.attachments.length) }) }}",
+        "options": {}
+      },
+      "id": "ai-triage-http",
+      "name": "TenderPulse AI Triage & Routing",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.accepted }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "if-relevant",
+      "name": "Is Qualified Tender?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{$env.GOOGLE_SHEETS_ID}}"
+        },
+        "sheetName": "Tenders",
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": ["ID"]
+        }
+      },
+      "id": "sheets-upsert",
+      "name": "Google Sheets (Deduplicated Upsert)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [960, 200]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "={{ '[TenderPulse AI] ' + $json.triage.title }}",
+        "message": "={{ 'Assigned PH: ' + $json.routing.ph_name + ' | Win Score: ' + $json.triage.win_probability_score + '/100 | Deadline: ' + $json.triage.submission_deadline }}",
+        "options": {
+          "toList": "={{ $json.routing.ph_email }}",
+          "ccList": "={{ $json.routing.cc_emails.join(',') }}"
+        }
+      },
+      "id": "gmail-draft",
+      "name": "Create Sales Rep Gmail Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [960, 400]
+    }
+  ],
+  "connections": {
+    "Gmail Trigger (New Tender / RFP)": {
+      "main": [
+        [
+          {
+            "node": "TenderPulse AI Triage & Routing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TenderPulse AI Triage & Routing": {
+      "main": [
+        [
+          {
+            "node": "Is Qualified Tender?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Qualified Tender?": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets (Deduplicated Upsert)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create Sales Rep Gmail Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

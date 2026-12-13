@@ -1,0 +1,26 @@
+[
+  {
+    "message_id": "msg-rfp-2026-001",
+    "from": "przetargi@infra-budowa.example",
+    "subject": "Zaproszenie do złożenia oferty: Dostawa koparki gąsienicowej 25t – Projekt Obwodnica",
+    "received_at": "2026-12-13T08:15:00Z",
+    "body": "Szanowni Państwo,\n\nZapraszamy do złożenia oferty cenowej na dostawę fabrycznie nowej koparki gąsienicowej klasy 22-26 ton (z szybkozłączem hydraulicznym i kompletem łyżek).\nMiejsce realizacji: Kraków, woj. małopolskie.\nTermin składania ofert: 2026-12-22.\nSzacowany budżet: 195 000 EUR netto.\nProsimy o załączenie karty katalogowej oraz informacji o czasie dostawy i warunkach gwarancji serwisowej.",
+    "has_attachments": false
+  },
+  {
+    "message_id": "msg-rfp-2026-002",
+    "from": "zakupy@kruszywa-poludnie.example",
+    "subject": "PILNE Zapytanie ofertowe (RFP): Mobilna kruszarka szczękowa 350 t/h",
+    "received_at": "2026-12-13T09:40:00Z",
+    "body": "Dzień dobry,\n\nW związku z rozbudową zakładu przeróbczego w powiecie gliwickim (woj. śląskie) prosimy o pilną ofertę na dostawę mobilnej kruszarki szczękowej o wydajności min. 350 t/h.\nTermin składania ofert upływa 2026-12-16 (bardzo krótki termin).\nPreferowany odbiór w Q1 2027. Budżet orientacyjny: 420 000 EUR.",
+    "has_attachments": false
+  },
+  {
+    "message_id": "msg-noise-2026-003",
+    "from": "newsletter@marketing-alerts.example",
+    "subject": "Webinar: Trendy w logistyce magazynowej 2027",
+    "received_at": "2026-12-13T10:05:00Z",
+    "body": "Zapraszamy na bezpłatny webinar dotyczący automatyzacji magazynów wysokiego składowania i wózków widłowych.",
+    "has_attachments": false
+  }
+]

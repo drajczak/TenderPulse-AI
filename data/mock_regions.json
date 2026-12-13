@@ -1,0 +1,17 @@
+{
+  "mazowieckie|warszawa": {"PH": "JK", "WS": "AN"},
+  "mazowieckie|radom": {"PH": "JK", "WS": "AN"},
+  "mazowieckie|*": {"PH": "JK", "WS": "AN"},
+  "malopolskie|krakow": {"PH": "MW", "WS": "KT"},
+  "malopolskie|tarnow": {"PH": "MW", "WS": "KT"},
+  "malopolskie|*": {"PH": "MW", "WS": "KT"},
+  "slaskie|katowice": {"PH": "MW", "WS": "KT"},
+  "slaskie|gliwice": {"PH": "MW", "WS": "KT"},
+  "slaskie|*": {"PH": "MW", "WS": "KT"},
+  "wielkopolskie|poznan": {"PH": "PZ", "WS": "ML"},
+  "wielkopolskie|*": {"PH": "PZ", "WS": "ML"},
+  "dolnoslaskie|wroclaw": {"PH": "PZ", "WS": "ML"},
+  "dolnoslaskie|*": {"PH": "PZ", "WS": "ML"},
+  "pomorskie|gdansk": {"PH": "JK", "WS": "ML"},
+  "pomorskie|*": {"PH": "JK", "WS": "ML"}
+}

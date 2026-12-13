@@ -1,0 +1,37 @@
+{
+  "JK": {
+    "name": "Jan Kowalski",
+    "role": "Regional Sales Manager (PH)",
+    "email": "jan.kowalski@nordic-heavy.example"
+  },
+  "MW": {
+    "name": "Marek Wiśniewski",
+    "role": "Regional Sales Manager (PH)",
+    "email": "marek.wisniewski@nordic-heavy.example"
+  },
+  "PZ": {
+    "name": "Piotr Zieliński",
+    "role": "Regional Sales Manager (PH)",
+    "email": "piotr.zielinski@nordic-heavy.example"
+  },
+  "AN": {
+    "name": "Anna Nowak",
+    "role": "Service Advisor (WS)",
+    "email": "anna.nowak@nordic-heavy.example"
+  },
+  "KT": {
+    "name": "Kamil Tomaszewski",
+    "role": "Service Advisor (WS)",
+    "email": "kamil.tomaszewski@nordic-heavy.example"
+  },
+  "ML": {
+    "name": "Michał Lewandowski",
+    "role": "Service Advisor (WS)",
+    "email": "michal.lewandowski@nordic-heavy.example"
+  },
+  "MINING_SPEC": {
+    "name": "Tomasz Górski",
+    "role": "Crushing & Screening Specialist",
+    "email": "tomasz.gorski@nordic-heavy.example"
+  }
+}

@@ -1,0 +1,219 @@
+"""End-to-end TenderPulse AI ingestion, deduplication, routing, and export pipeline."""
+
+from __future__ import annotations
+
+import csv
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from openpyxl import load_workbook
+
+from src.ai_triage import analyze_email
+from src.cpv_filter import evaluate_tender_row
+from src.mock_generator import create_mock_excel_report
+from src.territorial_mapper import load_json, map_territory
+
+
+@dataclass(frozen=True)
+class ProcessedTender:
+    tender_id: str
+    source: str  # "excel_digest" | "direct_rfp_ai"
+    title: str
+    category: str
+    cpv: str
+    voivodeship: str
+    county: str
+    deadline: str
+    ph_code: str
+    ph_email: str
+    ws_code: str
+    cc_emails: list[str]
+    win_score: int | None
+    risk_flags: list[str]
+    link: str
+
+
+def parse_excel_digest(
+    xlsx_path: Path,
+    regions_map: dict,
+    team_roster: dict,
+    header_row: int = 9,
+) -> list[ProcessedTender]:
+    """Read an Excel digest starting at header_row, filter by CPV, and assign territory."""
+    wb = load_workbook(xlsx_path, data_only=True)
+    ws = wb.active
+
+    headers = [str(cell.value or "").strip() for cell in ws[header_row]]
+    col_idx = {name: idx for idx, name in enumerate(headers)}
+
+    results: list[ProcessedTender] = []
+    for row in ws.iter_rows(min_row=header_row + 1, values_only=True):
+        if not any(row):
+            continue
+
+        def get_val(col_name: str) -> str:
+            idx = col_idx.get(col_name)
+            return str(row[idx] or "").strip() if idx is not None and idx < len(row) else ""
+
+        tender_id = get_val("ID")
+        title = get_val("Tytuł")
+        cpv_raw = get_val("CPV")
+        woj = get_val("Województwo")
+        county = get_val("Powiat")
+        deadline = get_val("Termin")
+        link = get_val("Link")
+
+        check = evaluate_tender_row(title=title, cpv_codes=[cpv_raw])
+        if not check.accepted or not check.category:
+            continue
+
+        routing = map_territory(woj, county, check.category, regions_map, team_roster)
+        results.append(
+            ProcessedTender(
+                tender_id=tender_id,
+                source="excel_digest",
+                title=title,
+                category=check.category,
+                cpv=cpv_raw,
+                voivodeship=woj,
+                county=county,
+                deadline=deadline,
+                ph_code=routing.ph_code,
+                ph_email=routing.ph_email,
+                ws_code=routing.ws_code,
+                cc_emails=list(routing.cc_emails),
+                win_score=None,
+                risk_flags=[],
+                link=link,
+            )
+        )
+    return results
+
+
+def process_rfp_emails(
+    emails: list[dict[str, Any]],
+    regions_map: dict,
+    team_roster: dict,
+    force_mock: bool = False,
+) -> list[ProcessedTender]:
+    """Run AI triage on unstructured emails and route qualified RFPs."""
+    results: list[ProcessedTender] = []
+    for mail in emails:
+        triage = analyze_email(mail, force_mock=force_mock)
+        if not triage.is_relevant or triage.classification != "DIRECT_RFP_INVITATION":
+            continue
+
+        routing = map_territory(
+            triage.voivodeship,
+            triage.county,
+            triage.equipment_category,
+            regions_map,
+            team_roster,
+        )
+        results.append(
+            ProcessedTender(
+                tender_id=triage.message_id,
+                source=f"direct_rfp_ai ({triage.ai_mode})",
+                title=triage.title,
+                category=triage.equipment_category,
+                cpv=triage.cpv_guess,
+                voivodeship=triage.voivodeship,
+                county=triage.county,
+                deadline=triage.submission_deadline,
+                ph_code=routing.ph_code,
+                ph_email=routing.ph_email,
+                ws_code=routing.ws_code,
+                cc_emails=list(routing.cc_emails),
+                win_score=triage.win_probability_score,
+                risk_flags=list(triage.risk_flags),
+                link=f"mailto:{mail.get('from', '')}",
+            )
+        )
+    return results
+
+
+def deduplicate_tenders(items: list[ProcessedTender]) -> list[ProcessedTender]:
+    """Preserve order while removing duplicate tender_id entries."""
+    seen: set[str] = set()
+    unique: list[ProcessedTender] = []
+    for item in items:
+        if item.tender_id in seen:
+            continue
+        seen.add(item.tender_id)
+        unique.append(item)
+    return unique
+
+
+def export_outputs(tenders: list[ProcessedTender], output_dir: Path) -> tuple[Path, Path, int]:
+    """Write JSON export, CSV export, and per-rep email draft previews."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    drafts_dir = output_dir / "email_drafts"
+    drafts_dir.mkdir(parents=True, exist_ok=True)
+
+    json_path = output_dir / "tenders_sheet_export.json"
+    json_path.write_text(
+        json.dumps([asdict(t) for t in tenders], ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    csv_path = output_dir / "tenders_report.csv"
+    fieldnames = list(ProcessedTender.__dataclass_fields__.keys())
+    with csv_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        for t in tenders:
+            row = asdict(t)
+            row["cc_emails"] = ", ".join(t.cc_emails)
+            row["risk_flags"] = ", ".join(t.risk_flags)
+            writer.writerow(row)
+
+    by_rep: dict[str, list[ProcessedTender]] = {}
+    for t in tenders:
+        by_rep.setdefault(t.ph_email, []).append(t)
+
+    for rep_email, rep_tenders in by_rep.items():
+        safe_name = rep_email.split("@")[0].replace(".", "_")
+        draft_file = drafts_dir / f"draft_{safe_name}.md"
+        lines = [
+            f"# TenderPulse AI — Daily Digest for `{rep_email}`",
+            "",
+            f"Qualified opportunities: **{len(rep_tenders)}**",
+            "",
+        ]
+        for t in rep_tenders:
+            score_txt = f" | Win Score: **{t.win_score}/100**" if t.win_score is not None else ""
+            flags_txt = f" | Flags: `{', '.join(t.risk_flags)}`" if t.risk_flags else ""
+            lines.append(
+                f"- **[{t.tender_id}]** {t.title} (`{t.category}`, {t.voivodeship}/{t.county}) "
+                f"— Termin: `{t.deadline}`{score_txt}{flags_txt}"
+            )
+        draft_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    return json_path, csv_path, len(by_rep)
+
+
+def run_demo_pipeline(project_root: Path, force_mock: bool = True) -> dict[str, Any]:
+    """Run the full synthetic demo pipeline end-to-end."""
+    regions_map = load_json(project_root / "data" / "mock_regions.json")
+    team_roster = load_json(project_root / "data" / "mock_team.json")
+
+    mock_xlsx = project_root / "examples" / "mock_tender_digest.xlsx"
+    create_mock_excel_report(mock_xlsx)
+
+    excel_tenders = parse_excel_digest(mock_xlsx, regions_map, team_roster)
+    rfp_emails = load_json(project_root / "examples" / "mock_rfp_emails.json")
+    ai_tenders = process_rfp_emails(rfp_emails, regions_map, team_roster, force_mock=force_mock)
+
+    combined = deduplicate_tenders(excel_tenders + ai_tenders)
+    json_path, csv_path, draft_count = export_outputs(combined, project_root / "output")
+
+    return {
+        "excel_accepted": len(excel_tenders),
+        "ai_rfp_accepted": len(ai_tenders),
+        "total_unique": len(combined),
+        "drafts_generated": draft_count,
+        "json_export": str(json_path),
+        "csv_export": str(csv_path),
+    }

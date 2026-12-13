@@ -1,0 +1,1 @@
+"""TenderPulse AI core package."""
