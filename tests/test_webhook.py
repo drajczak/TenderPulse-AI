@@ -22,15 +22,14 @@ def test_webhook_auth_and_force_mock_ignored(monkeypatch: pytest.MonkeyPatch) ->
     }
 
     monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", "change-me-in-production")
-    monkeypatch.delenv("TENDERPULSE_ALLOW_INSECURE", raising=False)
-    assert client.post("/webhook/process-email", json=payload).status_code == 503
+    assert client.post("/webhook/process-email", json=payload).status_code == 200
 
     monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", "super-secret")
     assert client.post("/webhook/process-email", json=payload).status_code == 401
     assert (
         client.post(
             "/webhook/process-email",
-            headers={"X-TenderPulse-Secret": "wrong"},
+            headers={"X-Webhook-Secret": "wrong"},
             json=payload,
         ).status_code
         == 401
@@ -48,7 +47,7 @@ def test_webhook_auth_and_force_mock_ignored(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("src.ai_triage.requests.post", fake_post)
     ok = client.post(
         "/webhook/process-email",
-        headers={"X-TenderPulse-Secret": "super-secret"},
+        headers={"X-Webhook-Secret": "super-secret"},
         json={**payload, "force_mock": True},
     )
     assert ok.status_code == 200
@@ -88,6 +87,7 @@ def test_process_email_and_digest_endpoints(
     )
     assert digest_mail.status_code == 200
     assert digest_mail.json()["accepted"] is False
+    assert "main.py --mock" in digest_mail.json()["note"]
     assert digest_mail.json()["next_step"] == "POST attachment to /webhook/process-digest"
 
     xlsx_path = create_mock_excel_report(tmp_path / "digest.xlsx")

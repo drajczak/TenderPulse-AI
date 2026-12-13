@@ -31,4 +31,4 @@ def authed_client(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, dict[str
     secret = "test-secret-123"  # noqa: S105
     monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", secret)
     monkeypatch.setenv("TENDERPULSE_FORCE_MOCK", "1")
-    return TestClient(app), {"X-TenderPulse-Secret": secret}
+    return TestClient(app), {"X-Webhook-Secret": secret}

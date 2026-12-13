@@ -6,7 +6,7 @@ import hmac
 import os
 import tempfile
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -27,32 +27,22 @@ _MAX_DIGEST_BYTES = 10 * 1024 * 1024  # 10 MB
 app = FastAPI(
     title="TenderPulse AI Webhook API",
     version="1.1.0",
-    description="Event-driven endpoint triggered by n8n Gmail/IMAP hooks.",
+    description="Event-driven endpoint triggered by n8n Gmail hooks.",
 )
 
 
 def verify_webhook_secret(
-    x_tenderpulse_secret: str | None = Header(default=None, alias="X-TenderPulse-Secret"),
+    x_webhook_secret: str | None = Header(default=None, alias="X-Webhook-Secret"),
 ) -> None:
-    """Validate X-TenderPulse-Secret header against environment configuration."""
-    allow_insecure = os.getenv("TENDERPULSE_ALLOW_INSECURE", "0").strip() == "1"
+    """Validate optional X-Webhook-Secret header against environment configuration."""
     configured_secret = os.getenv("TENDERPULSE_WEBHOOK_SECRET", "").strip()
-
     if not configured_secret or configured_secret == _PLACEHOLDER_SECRET:
-        if allow_insecure:
-            return
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Webhook secret is not configured or still uses placeholder value. "
-                "Set TENDERPULSE_WEBHOOK_SECRET (or TENDERPULSE_ALLOW_INSECURE=1 for local dev)."
-            ),
-        )
+        return
 
-    if not x_tenderpulse_secret or not hmac.compare_digest(x_tenderpulse_secret, configured_secret):
+    if not x_webhook_secret or not hmac.compare_digest(x_webhook_secret, configured_secret):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid X-TenderPulse-Secret header.",
+            detail="Missing or invalid X-Webhook-Secret header.",
         )
 
 
@@ -75,7 +65,7 @@ def health() -> dict[str, str]:
 @app.post("/webhook/process-email", dependencies=[Depends(verify_webhook_secret)])
 def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
     """Classify incoming email via AI, route to regional PH/WS, and return structured row."""
-    received_at = event.received_at or datetime.now(UTC).isoformat()
+    received_at = event.received_at or datetime.now(timezone.utc).isoformat()
     force_mock = os.getenv("TENDERPULSE_FORCE_MOCK", "0").strip() == "1"
 
     payload = {
@@ -93,10 +83,14 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
             "accepted": False,
             "triage": asdict(triage),
             "routing": None,
+            "note": (
+                "In this demo, Excel tender digests are processed via the batch pipeline "
+                "(`python main.py --mock`) or uploaded to /webhook/process-digest, not /webhook/process-email."
+            ),
             "next_step": "POST attachment to /webhook/process-digest",
         }
 
-    if not triage.is_relevant:
+    if not triage.is_relevant or triage.classification != "DIRECT_RFP_INVITATION":
         return {
             "accepted": False,
             "triage": asdict(triage),
