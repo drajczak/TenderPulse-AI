@@ -67,6 +67,9 @@ pytest -v
 3. **Mock / Gemini Mode:** Set `GEMINI_API_KEY` in `.env` for live Gemini triage, or leave it empty / set `TENDERPULSE_FORCE_MOCK=1` for deterministic offline analysis.
 4. Import [`n8n/tenderpulse_workflow.json`](n8n/tenderpulse_workflow.json) into n8n, set `TENDERPULSE_WEBHOOK_SECRET`, `TENDERPULSE_API_URL`, and `GOOGLE_SHEETS_ID` in n8n environment variables, and test the workflow on one real email after connecting your Gmail and Google Sheets credentials.
 
+![n8n workflow](assets/n8n-workflow.png)
+<!-- TODO: export screenshot from n8n canvas -->
+
 ---
 
 ## Risk Flags & AI Modes
