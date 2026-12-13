@@ -55,6 +55,11 @@ def to_sheet_row(tender: ProcessedTender) -> dict[str, Any]:
     }
 
 
+def _cell_value(row: tuple[Any, ...], col_idx: dict[str, int], col_name: str) -> str:
+    idx = col_idx.get(col_name)
+    return str(row[idx] or "").strip() if idx is not None and idx < len(row) else ""
+
+
 def parse_excel_digest(
     xlsx_path: Path,
     regions_map: dict,
@@ -73,17 +78,13 @@ def parse_excel_digest(
         if not any(row):
             continue
 
-        def get_val(col_name: str) -> str:
-            idx = col_idx.get(col_name)
-            return str(row[idx] or "").strip() if idx is not None and idx < len(row) else ""
-
-        tender_id = get_val("ID")
-        title = get_val("Tytuł")
-        cpv_raw = get_val("CPV")
-        woj = get_val("Województwo")
-        county = get_val("Powiat")
-        deadline = get_val("Termin")
-        link = get_val("Link")
+        tender_id = _cell_value(row, col_idx, "ID")
+        title = _cell_value(row, col_idx, "Tytuł")
+        cpv_raw = _cell_value(row, col_idx, "CPV")
+        woj = _cell_value(row, col_idx, "Województwo")
+        county = _cell_value(row, col_idx, "Powiat")
+        deadline = _cell_value(row, col_idx, "Termin")
+        link = _cell_value(row, col_idx, "Link")
 
         check = evaluate_tender_row(title=title, cpv_codes=[cpv_raw])
         if not check.accepted or not check.category:
@@ -273,20 +274,27 @@ def export_outputs(tenders: list[ProcessedTender], output_dir: Path) -> tuple[Pa
     return json_path, csv_path, len(by_rep)
 
 
-def run_demo_pipeline(project_root: Path, force_mock: bool = True) -> dict[str, Any]:
+def run_demo_pipeline(
+    project_root: Path,
+    force_mock: bool = True,
+    output_dir: Path | None = None,
+    digest_path: Path | None = None,
+) -> dict[str, Any]:
     """Run the full synthetic demo pipeline end-to-end."""
     regions_map = load_json(project_root / "data" / "mock_regions.json")
     team_roster = load_json(project_root / "data" / "mock_team.json")
 
-    mock_xlsx = project_root / "examples" / "mock_tender_digest.xlsx"
-    create_mock_excel_report(mock_xlsx)
+    mock_xlsx = digest_path or (project_root / "examples" / "mock_tender_digest.xlsx")
+    if not mock_xlsx.exists():
+        create_mock_excel_report(mock_xlsx)
 
     excel_tenders = parse_excel_digest(mock_xlsx, regions_map, team_roster)
     rfp_emails = load_json(project_root / "examples" / "mock_rfp_emails.json")
     ai_tenders = process_rfp_emails(rfp_emails, regions_map, team_roster, force_mock=force_mock)
 
     combined = deduplicate_tenders(excel_tenders + ai_tenders)
-    json_path, csv_path, draft_count = export_outputs(combined, project_root / "output")
+    resolved_output_dir = output_dir or (project_root / "output")
+    json_path, csv_path, draft_count = export_outputs(combined, resolved_output_dir)
 
     return {
         "excel_accepted": len(excel_tenders),

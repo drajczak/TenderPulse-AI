@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from openpyxl import Workbook
 
+from openpyxl import Workbook
 
 MOCK_DIGEST_ROWS = [
     (

@@ -8,7 +8,7 @@ import tempfile
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
@@ -21,7 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 REGIONS_MAP = load_json(PROJECT_ROOT / "data" / "mock_regions.json")
 TEAM_ROSTER = load_json(PROJECT_ROOT / "data" / "mock_team.json")
 
-_PLACEHOLDER_SECRET = "change-me-in-production"  # noqa: S105
+_PLACEHOLDER_SECRET = "change-me-in-production"
 _MAX_DIGEST_BYTES = 10 * 1024 * 1024  # 10 MB
 
 app = FastAPI(
@@ -140,7 +140,9 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
 
 
 @app.post("/webhook/process-digest", dependencies=[Depends(verify_webhook_secret)])
-async def process_digest_webhook(file: UploadFile = File(...)) -> dict[str, Any]:
+async def process_digest_webhook(
+    file: Annotated[UploadFile, File(...)],
+) -> dict[str, Any]:
     """Parse an uploaded .xlsx tender digest and return flat Google Sheets rows."""
     filename = file.filename or ""
     if not filename.lower().endswith(".xlsx"):

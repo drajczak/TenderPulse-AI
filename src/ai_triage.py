@@ -178,7 +178,7 @@ def _extract_budget(text: str) -> tuple[int | None, str | None]:
     if scale:
         value = float(cleaned_num.replace(",", "."))
         multiplier = 1_000_000 if scale.startswith("mln") else 1_000
-        amount = int(round(value * multiplier))
+        amount = round(value * multiplier)
     else:
         if "," in cleaned_num and "." in cleaned_num:
             cleaned_num = cleaned_num.replace(".", "").split(",")[0]
@@ -218,7 +218,7 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
     elif result.submission_deadline:
         try:
             ref_raw = str(email_payload.get("received_at") or datetime.now().date().isoformat())
-            ref_date = datetime.fromisoformat(ref_raw.replace("Z", "+00:00")).date()
+            ref_date = datetime.fromisoformat(ref_raw).date()
             dl_date = datetime.strptime(result.submission_deadline, "%Y-%m-%d").date()
             if (dl_date - ref_date).days <= 5 and "SHORT_DEADLINE" not in flags:
                 flags.append("SHORT_DEADLINE")
