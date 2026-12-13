@@ -205,3 +205,46 @@ def test_unknown_region_routes_to_unassigned_and_missing_deadline_flagged():
     )
     assert res.submission_deadline == ""
     assert "DEADLINE_UNKNOWN" in res.risk_flags
+
+
+def test_digest_email_and_process_digest_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", "digest-secret")
+    monkeypatch.setenv("TENDERPULSE_FORCE_MOCK", "1")
+    client = TestClient(app)
+
+    digest_mail = client.post(
+        "/webhook/process-email",
+        headers={"X-TenderPulse-Secret": "digest-secret"},
+        json={
+            "message_id": "dig-1",
+            "from": "digest@aggregator.example",
+            "subject": "Dzienny raport przetargów",
+            "body": "W załączniku raport przetargowy.",
+            "has_attachments": True,
+        },
+    )
+    assert digest_mail.status_code == 200
+    assert digest_mail.json()["accepted"] is False
+    assert digest_mail.json()["next_step"] == "POST attachment to /webhook/process-digest"
+
+    from src.mock_generator import create_mock_excel_report
+
+    xlsx_path = create_mock_excel_report(tmp_path / "digest.xlsx")
+    with xlsx_path.open("rb") as handle:
+        resp = client.post(
+            "/webhook/process-digest",
+            headers={"X-TenderPulse-Secret": "digest-secret"},
+            files={"file": ("digest.xlsx", handle, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["accepted_count"] == 3
+    assert len(data["rows"]) == 3
+    assert "ID" in data["rows"][0]
+
+    bad = client.post(
+        "/webhook/process-digest",
+        headers={"X-TenderPulse-Secret": "digest-secret"},
+        files={"file": ("notes.txt", b"hello", "text/plain")},
+    )
+    assert bad.status_code == 400

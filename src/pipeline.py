@@ -35,6 +35,24 @@ class ProcessedTender:
     link: str
 
 
+def to_sheet_row(tender: ProcessedTender) -> dict[str, Any]:
+    """Convert a ProcessedTender into the canonical flat Google Sheets row dict."""
+    return {
+        "ID": tender.tender_id,
+        "Source": tender.source,
+        "Title": tender.title,
+        "Category": tender.category,
+        "CPV": tender.cpv,
+        "Voivodeship": tender.voivodeship,
+        "County": tender.county,
+        "Deadline": tender.deadline,
+        "WinScore": tender.win_score,
+        "RiskFlags": ", ".join(tender.risk_flags),
+        "PH": tender.ph_code,
+        "WS": tender.ws_code,
+    }
+
+
 def parse_excel_digest(
     xlsx_path: Path,
     regions_map: dict,

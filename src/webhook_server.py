@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import hmac
 import os
+import tempfile
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
 from src.ai_triage import analyze_email
+from src.pipeline import ProcessedTender, parse_excel_digest, to_sheet_row
 from src.territorial_mapper import load_json, map_territory
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +22,7 @@ REGIONS_MAP = load_json(PROJECT_ROOT / "data" / "mock_regions.json")
 TEAM_ROSTER = load_json(PROJECT_ROOT / "data" / "mock_team.json")
 
 _PLACEHOLDER_SECRET = "change-me-in-production"  # noqa: S105
+_MAX_DIGEST_BYTES = 10 * 1024 * 1024  # 10 MB
 
 app = FastAPI(
     title="TenderPulse AI Webhook API",
@@ -85,6 +88,14 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
     }
     triage = analyze_email(payload, force_mock=force_mock)
 
+    if triage.classification == "TENDER_DIGEST_XLS":
+        return {
+            "accepted": False,
+            "triage": asdict(triage),
+            "routing": None,
+            "next_step": "POST attachment to /webhook/process-digest",
+        }
+
     if not triage.is_relevant:
         return {
             "accepted": False,
@@ -102,22 +113,58 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
     risk_flags = list(triage.risk_flags)
     if routing.is_fallback and "ROUTING_FALLBACK" not in risk_flags:
         risk_flags.append("ROUTING_FALLBACK")
+
+    tender = ProcessedTender(
+        tender_id=triage.message_id,
+        source=f"RFP Email ({triage.ai_mode})",
+        title=triage.title,
+        category=triage.equipment_category,
+        cpv=triage.cpv_guess,
+        voivodeship=triage.voivodeship,
+        county=triage.county,
+        deadline=triage.submission_deadline,
+        ph_code=routing.ph_code,
+        ph_email=routing.ph_email,
+        ws_code=routing.ws_code,
+        cc_emails=list(routing.cc_emails),
+        win_score=triage.win_probability_score,
+        risk_flags=risk_flags,
+        link=f"mailto:{event.sender}",
+    )
     return {
         "accepted": True,
         "triage": asdict(triage),
         "routing": asdict(routing),
-        "sheet_row": {
-            "ID": triage.message_id,
-            "Source": f"RFP Email ({triage.ai_mode})",
-            "Title": triage.title,
-            "Category": triage.equipment_category,
-            "CPV": triage.cpv_guess,
-            "Voivodeship": triage.voivodeship,
-            "County": triage.county,
-            "Deadline": triage.submission_deadline,
-            "WinScore": triage.win_probability_score,
-            "RiskFlags": ", ".join(risk_flags),
-            "PH": routing.ph_code,
-            "WS": routing.ws_code,
-        },
+        "sheet_row": to_sheet_row(tender),
     }
+
+
+@app.post("/webhook/process-digest", dependencies=[Depends(verify_webhook_secret)])
+async def process_digest_webhook(file: UploadFile = File(...)) -> dict[str, Any]:
+    """Parse an uploaded .xlsx tender digest and return flat Google Sheets rows."""
+    filename = file.filename or ""
+    if not filename.lower().endswith(".xlsx"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only .xlsx files are supported.",
+        )
+
+    content = await file.read()
+    if len(content) > _MAX_DIGEST_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Uploaded file exceeds 10 MB limit.",
+        )
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
+            tmp.write(content)
+            tmp_path = Path(tmp.name)
+        tenders = parse_excel_digest(tmp_path, REGIONS_MAP, TEAM_ROSTER)
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink()
+
+    rows = [to_sheet_row(t) for t in tenders]
+    return {"accepted_count": len(rows), "rows": rows}
