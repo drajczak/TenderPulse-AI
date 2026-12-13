@@ -78,56 +78,60 @@ def parse_excel_digest(
     header_row: int = 9,
 ) -> list[ProcessedTender]:
     """Read an Excel digest starting at header_row, filter by CPV, and assign territory."""
-    wb = load_workbook(xlsx_path, data_only=True)
-    ws = wb.active
+    wb = load_workbook(xlsx_path, read_only=True, data_only=True)
+    try:
+        ws = wb.active
 
-    headers = [str(cell.value or "").strip() for cell in ws[header_row]]
-    col_idx = {name: idx for idx, name in enumerate(headers)}
+        header_rows = list(ws.iter_rows(min_row=header_row, max_row=header_row, values_only=True))
+        headers = [str(val or "").strip() for val in (header_rows[0] if header_rows else ())]
+        col_idx = {name: idx for idx, name in enumerate(headers)}
 
-    results: list[ProcessedTender] = []
-    for row in ws.iter_rows(min_row=header_row + 1, values_only=True):
-        if not any(row):
-            continue
+        results: list[ProcessedTender] = []
+        for row in ws.iter_rows(min_row=header_row + 1, values_only=True):
+            if not any(row):
+                continue
 
-        tender_id = _cell_value(row, col_idx, "ID")
-        title = _cell_value(row, col_idx, "Tytuł")
-        cpv_raw = _cell_value(row, col_idx, "CPV")
-        woj = _cell_value(row, col_idx, "Województwo")
-        county = _cell_value(row, col_idx, "Powiat")
-        dl_idx = col_idx.get("Termin")
-        raw_deadline = row[dl_idx] if dl_idx is not None and dl_idx < len(row) else None
-        deadline = _normalize_excel_deadline(raw_deadline)
-        link = _cell_value(row, col_idx, "Link")
+            tender_id = _cell_value(row, col_idx, "ID")
+            title = _cell_value(row, col_idx, "Tytuł")
+            cpv_raw = _cell_value(row, col_idx, "CPV")
+            woj = _cell_value(row, col_idx, "Województwo")
+            county = _cell_value(row, col_idx, "Powiat")
+            dl_idx = col_idx.get("Termin")
+            raw_deadline = row[dl_idx] if dl_idx is not None and dl_idx < len(row) else None
+            deadline = _normalize_excel_deadline(raw_deadline)
+            link = _cell_value(row, col_idx, "Link")
 
-        cpv_codes = [code for code in re.split(r"[,;\s]+", cpv_raw) if code]
-        check = evaluate_tender_row(title=title, cpv_codes=cpv_codes)
-        if not check.accepted or not check.category:
-            continue
+            cpv_codes = [code for code in re.split(r"[,;\s]+", cpv_raw) if code]
+            check = evaluate_tender_row(title=title, cpv_codes=cpv_codes)
+            if not check.accepted or not check.category:
+                continue
 
-        routing = map_territory(woj, county, check.category, regions_map, team_roster)
-        flags = list(check.flags)
-        if routing.is_fallback:
-            flags.append("ROUTING_FALLBACK")
-        results.append(
-            ProcessedTender(
-                tender_id=tender_id,
-                source="excel_digest",
-                title=title,
-                category=check.category,
-                cpv=cpv_raw,
-                voivodeship=woj,
-                county=county,
-                deadline=deadline,
-                ph_code=routing.ph_code,
-                ph_email=routing.ph_email,
-                ws_code=routing.ws_code,
-                cc_emails=list(routing.cc_emails),
-                win_score=None,
-                risk_flags=flags,
-                link=link,
+            routing = map_territory(woj, county, check.category, regions_map, team_roster)
+            flags = list(check.flags)
+            if routing.is_fallback:
+                flags.append("ROUTING_FALLBACK")
+            results.append(
+                ProcessedTender(
+                    tender_id=tender_id,
+                    source="excel_digest",
+                    title=title,
+                    category=check.category,
+                    cpv=cpv_raw,
+                    voivodeship=woj,
+                    county=county,
+                    deadline=deadline,
+                    ph_code=routing.ph_code,
+                    ph_email=routing.ph_email,
+                    ws_code=routing.ws_code,
+                    cc_emails=list(routing.cc_emails),
+                    win_score=None,
+                    risk_flags=flags,
+                    link=link,
+                )
             )
-        )
-    return results
+        return results
+    finally:
+        wb.close()
 
 
 def process_rfp_emails(
