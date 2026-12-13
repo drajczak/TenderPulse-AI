@@ -11,7 +11,10 @@
           ]
         },
         "filters": {
-          "q": "has:attachment OR subject:(zapytanie ofertowe OR zaproszenie OR przetarg OR RFP)"
+          "q": "(has:attachment filename:xlsx) OR subject:(zapytanie ofertowe OR zaproszenie OR przetarg OR RFP OR RFQ)"
+        },
+        "options": {
+          "downloadAttachments": true
         }
       },
       "id": "gmail-trigger",
@@ -23,7 +26,16 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "={{$env.TENDERPULSE_API_URL || 'http://localhost:8088'}}/webhook/process-email",
+        "url": "={{$env.TENDERPULSE_API_URL || 'http://127.0.0.1:8088'}}/webhook/process-email",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-TenderPulse-Secret",
+              "value": "={{$env.TENDERPULSE_WEBHOOK_SECRET}}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ message_id: $json.id, from: $json.from, subject: $json.subject, body: $json.textPlain || $json.snippet, received_at: $json.date, has_attachments: Boolean($json.attachments && $json.attachments.length) }) }}",
@@ -38,12 +50,24 @@
     {
       "parameters": {
         "conditions": {
-          "boolean": [
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
             {
-              "value1": "={{ $json.accepted }}",
-              "value2": true
+              "id": "accepted-check",
+              "leftValue": "={{ $json.accepted }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
-          ]
+          ],
+          "combinator": "and"
         }
       },
       "id": "if-relevant",
@@ -51,6 +75,87 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
       "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(i => ({ json: i.json.sheet_row }));"
+      },
+      "id": "extract-sheet-row",
+      "name": "Extract Sheet Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 160]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "digest-check",
+              "leftValue": "={{ $json.next_step }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if-digest",
+      "name": "Is Excel Digest?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [700, 520]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.TENDERPULSE_API_URL || 'http://127.0.0.1:8088'}}/webhook/process-digest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-TenderPulse-Secret",
+              "value": "={{$env.TENDERPULSE_WEBHOOK_SECRET}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "attachment_0"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "digest-upload-http",
+      "name": "Upload Excel Digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 520]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.first().json.rows.map(r => ({ json: r }));"
+      },
+      "id": "extract-digest-rows",
+      "name": "Extract Digest Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1180, 520]
     },
     {
       "parameters": {
@@ -70,13 +175,13 @@
       "name": "Google Sheets (Deduplicated Upsert)",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
-      "position": [960, 200]
+      "position": [1320, 220]
     },
     {
       "parameters": {
         "resource": "draft",
         "subject": "={{ '[TenderPulse AI] ' + $json.triage.title }}",
-        "message": "={{ 'Assigned PH: ' + $json.routing.ph_name + ' | Win Score: ' + $json.triage.win_probability_score + '/100 | Deadline: ' + $json.triage.submission_deadline }}",
+        "message": "={{ 'Assigned PH: ' + $json.routing.ph_name + ' | Win Score: ' + $json.triage.win_probability_score + '/100 | Deadline: ' + ($json.triage.submission_deadline || 'brak terminu') }}",
         "options": {
           "toList": "={{ $json.routing.ph_email }}",
           "ccList": "={{ $json.routing.cc_emails.join(',') }}"
@@ -86,7 +191,7 @@
       "name": "Create Sales Rep Gmail Draft",
       "type": "n8n-nodes-base.gmail",
       "typeVersion": 2.1,
-      "position": [960, 400]
+      "position": [960, 340]
     }
   ],
   "connections": {
@@ -116,12 +221,63 @@
       "main": [
         [
           {
-            "node": "Google Sheets (Deduplicated Upsert)",
+            "node": "Extract Sheet Row",
             "type": "main",
             "index": 0
           },
           {
             "node": "Create Sales Rep Gmail Draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Excel Digest?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Sheet Row": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets (Deduplicated Upsert)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Excel Digest?": {
+      "main": [
+        [
+          {
+            "node": "Upload Excel Digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Excel Digest": {
+      "main": [
+        [
+          {
+            "node": "Extract Digest Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Digest Rows": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets (Deduplicated Upsert)",
             "type": "main",
             "index": 0
           }
