@@ -11,7 +11,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 import requests
@@ -217,7 +217,7 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
             flags.append("SHORT_DEADLINE")
     elif result.submission_deadline:
         try:
-            ref_raw = str(email_payload.get("received_at") or datetime.now().date().isoformat())
+            ref_raw = str(email_payload.get("received_at") or datetime.now(timezone.utc).date().isoformat())
             ref_date = datetime.fromisoformat(ref_raw).date()
             dl_date = datetime.strptime(result.submission_deadline, "%Y-%m-%d").date()
             if (dl_date - ref_date).days <= 5 and "SHORT_DEADLINE" not in flags:
