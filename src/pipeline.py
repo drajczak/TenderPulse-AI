@@ -85,7 +85,7 @@ def parse_excel_digest(
                 ws_code=routing.ws_code,
                 cc_emails=list(routing.cc_emails),
                 win_score=None,
-                risk_flags=[],
+                risk_flags=list(check.flags),
                 link=link,
             )
         )

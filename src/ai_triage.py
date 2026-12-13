@@ -16,6 +16,8 @@ from typing import Any
 import requests
 from unidecode import unidecode
 
+from src.cpv_filter import detect_cpv_flags, find_exclusion_reason
+
 
 @dataclass(frozen=True)
 class EmailTriageResult:
@@ -170,9 +172,13 @@ def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
         except ValueError:
             pass
 
-    if "używan" in full_text or "wynajem" in full_text:
+    if find_exclusion_reason(f"{subject}\n{body}") is not None:
         flags.append("EXCLUDED_TYPE")
         score = max(10, score - 50)
+
+    for flag in detect_cpv_flags(f"{subject}\n{body}"):
+        if flag not in flags:
+            flags.append(flag)
 
     if not woj:
         flags.append("REGION_UNKNOWN")
