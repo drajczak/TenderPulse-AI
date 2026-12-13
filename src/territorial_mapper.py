@@ -20,6 +20,7 @@ class RoutingAssignment:
     ws_name: str
     ws_email: str
     cc_emails: tuple[str, ...]
+    is_fallback: bool = False
 
 
 def slugify(text: str) -> str:
@@ -50,12 +51,24 @@ def map_territory(
     woj_slug = slugify(voivodeship)
     powiat_slug = slugify(county)
 
-    base = regions_map.get(f"{woj_slug}|{powiat_slug}")
-    if not base:
-        base = regions_map.get(f"{woj_slug}|*", {"PH": "JK", "WS": "AN"})
+    base = regions_map.get(f"{woj_slug}|{powiat_slug}") if woj_slug else None
+    if not base and woj_slug:
+        base = regions_map.get(f"{woj_slug}|*")
 
-    reg_ph = base.get("PH", "JK")
-    reg_ws = base.get("WS", "AN")
+    if not base:
+        return RoutingAssignment(
+            ph_code="UNASSIGNED",
+            ws_code="UNASSIGNED",
+            ph_name="Unassigned",
+            ph_email="sales@nordic-heavy.example",
+            ws_name="Unassigned",
+            ws_email="service@nordic-heavy.example",
+            cc_emails=(),
+            is_fallback=True,
+        )
+
+    reg_ph = base.get("PH", "UNASSIGNED")
+    reg_ws = base.get("WS", "UNASSIGNED")
 
     if machine_category in ("kruszarki", "przesiewacze", "kruszarki_przesiewacze"):
         lead_ph = "MINING_SPEC"
@@ -80,4 +93,5 @@ def map_territory(
         ws_name=ws_info["name"],
         ws_email=ws_info["email"],
         cc_emails=cc_emails,
+        is_fallback=False,
     )

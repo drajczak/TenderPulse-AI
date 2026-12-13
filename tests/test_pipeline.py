@@ -183,3 +183,25 @@ def test_region_extraction_all_voivodeships_and_unknown(
         assert "REGION_UNKNOWN" in res.risk_flags
     else:
         assert "REGION_UNKNOWN" not in res.risk_flags
+
+
+def test_unknown_region_routes_to_unassigned_and_missing_deadline_flagged():
+    regions = load_json(PROJECT_ROOT / "data" / "mock_regions.json")
+    team = load_json(PROJECT_ROOT / "data" / "mock_team.json")
+
+    fallback = map_territory("Podlaskie", "Białystok", "koparki", regions, team)
+    assert fallback.is_fallback is True
+    assert fallback.ph_code == "UNASSIGNED"
+    assert fallback.ws_code == "UNASSIGNED"
+
+    res = analyze_email(
+        {
+            "message_id": "no-date",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 20t",
+            "body": "Dostawa w woj. mazowieckim.",
+        },
+        force_mock=True,
+    )
+    assert res.submission_deadline == ""
+    assert "DEADLINE_UNKNOWN" in res.risk_flags

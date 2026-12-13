@@ -70,6 +70,9 @@ def parse_excel_digest(
             continue
 
         routing = map_territory(woj, county, check.category, regions_map, team_roster)
+        flags = list(check.flags)
+        if routing.is_fallback:
+            flags.append("ROUTING_FALLBACK")
         results.append(
             ProcessedTender(
                 tender_id=tender_id,
@@ -85,7 +88,7 @@ def parse_excel_digest(
                 ws_code=routing.ws_code,
                 cc_emails=list(routing.cc_emails),
                 win_score=None,
-                risk_flags=list(check.flags),
+                risk_flags=flags,
                 link=link,
             )
         )
@@ -112,6 +115,9 @@ def process_rfp_emails(
             regions_map,
             team_roster,
         )
+        flags = list(triage.risk_flags)
+        if routing.is_fallback and "ROUTING_FALLBACK" not in flags:
+            flags.append("ROUTING_FALLBACK")
         results.append(
             ProcessedTender(
                 tender_id=triage.message_id,
@@ -127,7 +133,7 @@ def process_rfp_emails(
                 ws_code=routing.ws_code,
                 cc_emails=list(routing.cc_emails),
                 win_score=triage.win_probability_score,
-                risk_flags=list(triage.risk_flags),
+                risk_flags=flags,
                 link=f"mailto:{mail.get('from', '')}",
             )
         )

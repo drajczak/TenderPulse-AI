@@ -99,6 +99,9 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
         REGIONS_MAP,
         TEAM_ROSTER,
     )
+    risk_flags = list(triage.risk_flags)
+    if routing.is_fallback and "ROUTING_FALLBACK" not in risk_flags:
+        risk_flags.append("ROUTING_FALLBACK")
     return {
         "accepted": True,
         "triage": asdict(triage),
@@ -113,7 +116,7 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
             "County": triage.county,
             "Deadline": triage.submission_deadline,
             "WinScore": triage.win_probability_score,
-            "RiskFlags": ", ".join(triage.risk_flags),
+            "RiskFlags": ", ".join(risk_flags),
             "PH": routing.ph_code,
             "WS": routing.ws_code,
         },

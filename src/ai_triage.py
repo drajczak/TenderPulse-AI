@@ -155,15 +155,17 @@ def _heuristic_triage(email_payload: dict[str, Any]) -> EmailTriageResult:
     woj, county = _extract_region(full_text)
 
     deadline_match = re.search(r"(202\d-\d{2}-\d{2})", full_text)
-    deadline = deadline_match.group(1) if deadline_match else "2026-12-30"
+    deadline = deadline_match.group(1) if deadline_match else ""
 
     budget_match = re.search(r"(\d[\d\s]{2,})\s*eur", full_text)
     budget = int(re.sub(r"\s+", "", budget_match.group(1))) if budget_match else None
 
     flags: list[str] = []
+    if not deadline:
+        flags.append("DEADLINE_UNKNOWN")
     if "piln" in full_text or "krótki termin" in full_text:
         flags.append("SHORT_DEADLINE")
-    else:
+    elif deadline:
         try:
             ref_date = datetime.fromisoformat(str(email_payload.get("received_at", "2026-12-13")).replace("Z", "+00:00")).date()
             dl_date = datetime.strptime(deadline, "%Y-%m-%d").date()
