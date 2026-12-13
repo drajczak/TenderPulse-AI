@@ -85,7 +85,8 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
             "routing": None,
             "note": (
                 "In this demo, Excel tender digests are processed via the batch pipeline "
-                "(`python main.py --mock`) or uploaded to /webhook/process-digest, not /webhook/process-email."
+                "(`python main.py --mock`) or uploaded to /webhook/process-digest, "
+                "not /webhook/process-email."
             ),
             "next_step": "POST attachment to /webhook/process-digest",
         }
