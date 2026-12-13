@@ -18,7 +18,7 @@
   Gmail Trigger (n8n, 1-min polling)
           │
           ▼
-  POST /webhook/process-email  (FastAPI, X-TenderPulse-Secret)
+  POST /webhook/process-email  (FastAPI, optional X-Webhook-Secret)
           │
           ├──► DIRECT_RFP_INVITATION (accepted: true)
           │       • Gemini API (header auth + XML isolation + Pydantic validation)
@@ -26,8 +26,8 @@
           │       • Extracts buyer, category, 16-voivodeship region, deadline, PLN/EUR budget
           │       • Territorial & MINING_SPEC routing -> Extract Sheet Row -> Google Sheets + Gmail Draft
           │
-          └──► TENDER_DIGEST_XLS (accepted: false, next_step -> /webhook/process-digest)
-                  • Separate n8n branch uploads .xlsx attachment via multipart/form-data
+          └──► TENDER_DIGEST_XLS (accepted: false, note -> batch / process-digest)
+                  • Batch demo (`python main.py --mock`) or separate n8n `/webhook/process-digest` branch
                   • CPV & regex exclusion filter (row-9 headers, warranty-safe, LEASING flag)
                   • Extract Digest Rows -> Google Sheets (same flat sheet_row schema)
 ```
@@ -63,7 +63,7 @@ pytest -v
    ```bash
    uvicorn src.webhook_server:app --host 127.0.0.1 --port 8088
    ```
-2. **Authentication:** Both `POST /webhook/process-email` and `POST /webhook/process-digest` require the `X-TenderPulse-Secret` header matching `TENDERPULSE_WEBHOOK_SECRET`. If unset or left at the placeholder `change-me-in-production`, endpoints fail closed with HTTP `503` unless `TENDERPULSE_ALLOW_INSECURE=1` is explicitly set for local development. `/health` remains unauthenticated.
+2. **Authentication:** If `TENDERPULSE_WEBHOOK_SECRET` is set, non-empty, and not `"change-me-in-production"`, both `POST /webhook/process-email` and `POST /webhook/process-digest` require a matching `X-Webhook-Secret` header (validated with `hmac.compare_digest`, returning HTTP `401` on mismatch or missing header). When unset or left at the placeholder, endpoints remain open so local demos and tests run without configuration. `/health` is always public.
 3. **Mock / Gemini Mode:** Set `GEMINI_API_KEY` in `.env` for live Gemini triage, or leave it empty / set `TENDERPULSE_FORCE_MOCK=1` for deterministic offline analysis.
 4. Import [`n8n/tenderpulse_workflow.json`](n8n/tenderpulse_workflow.json) into n8n and set `TENDERPULSE_WEBHOOK_SECRET`, `TENDERPULSE_API_URL`, and `GOOGLE_SHEETS_ID` in n8n environment variables.
 
@@ -84,13 +84,15 @@ pytest -v
 
 ---
 
-## Known Limitations / Differences from Production
+## Demo vs Production
 
-- **Offline heuristic:** The deterministic analyzer is a simplified rule-based fallback, not a replacement for an LLM on complex multi-page RFPs.
-- **Approximate deduplication:** Cross-source `tender_fingerprint` strips common Polish noise words and requires a non-empty deadline; records without a deadline only deduplicate by exact `tender_id`.
-- **Synthetic region map:** `data/mock_regions.json` covers a curated subset of Polish voivodeships/counties; unmapped regions route to `UNASSIGNED` with `ROUTING_FALLBACK`.
-- **Polling vs. Push:** The n8n workflow polls Gmail every minute rather than using Gmail Pub/Sub push notifications.
-- **No persistent idempotency store:** Beyond Google Sheets `appendOrUpdate` on `ID`, the FastAPI service is stateless and does not persist processed `message_id`s in a database.
+- **Synthetic data:** Uses anonymized company records (*Nordic Heavy Equipment Sp. z o.o.*), mock emails, and generated Excel digests.
+- **Heuristic fallback instead of LLM:** When `GEMINI_API_KEY` is absent or API validation fails, deterministic keyword/regex rules handle triage instead of an LLM.
+- **Limited region map:** `data/mock_regions.json` covers a curated subset of Polish voivodeships/counties; unmapped regions route to `UNASSIGNED` with `ROUTING_FALLBACK`.
+- **Deduplication by ID / fingerprint:** Cross-source `tender_fingerprint` requires a non-empty deadline; records without a deadline deduplicate by exact `tender_id` only, with no persistent idempotency database beyond Google Sheets `appendOrUpdate`.
+- **Optional webhook secret:** `X-Webhook-Secret` enforcement is optional when `TENDERPULSE_WEBHOOK_SECRET` is unset so the demo works out of the box.
+- **Excel digests in batch mode:** `main.py --mock` runs the full Excel CPV pipeline offline, while `/webhook/process-email` returns `accepted: false` with a `note` for `TENDER_DIGEST_XLS` (separate `/webhook/process-digest` handles uploads).
+- **Production system:** In the production heavy-machinery tender automation system this demo is modeled on, live Gmail/n8n triggers feed authenticated webhooks, Gemini LLM triage runs on full tender documents, and complete regional/team rosters are synced to Google Sheets and Gmail drafts automatically.
 
 ---
 
