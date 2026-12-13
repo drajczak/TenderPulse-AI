@@ -10,6 +10,10 @@ def test_cpv_filter_accepts_excavator_and_excludes_rental() -> None:
     assert ok.accepted is True
     assert ok.category == "koparki"
 
+    rail_excavator = evaluate_tender_row("Dostawa koparki kolejowej dwudrogowej", ["43261000-0"])
+    assert rail_excavator.accepted is True
+    assert rail_excavator.category == "koparki"
+
     rental = evaluate_tender_row("Wynajem ładowarki kołowej", ["43250000-0"])
     assert rental.accepted is False
     assert "wynajem" in rental.reason.lower()

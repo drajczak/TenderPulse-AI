@@ -21,6 +21,10 @@ def test_webhook_auth_and_force_mock_ignored(monkeypatch: pytest.MonkeyPatch) ->
         "body": "Realizacja: Warszawa, woj. mazowieckie. Termin 2026-12-28.",
     }
 
+    monkeypatch.delenv("TENDERPULSE_WEBHOOK_SECRET", raising=False)
+    assert client.get("/health").status_code == 200
+    assert client.post("/webhook/process-email", json=payload).status_code == 200
+
     monkeypatch.setenv("TENDERPULSE_WEBHOOK_SECRET", "change-me-in-production")
     assert client.post("/webhook/process-email", json=payload).status_code == 200
 

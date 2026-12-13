@@ -284,7 +284,8 @@ def run_demo_pipeline(
     regions_map = load_json(project_root / "data" / "mock_regions.json")
     team_roster = load_json(project_root / "data" / "mock_team.json")
 
-    mock_xlsx = digest_path or (project_root / "examples" / "mock_tender_digest.xlsx")
+    resolved_output_dir = output_dir or (project_root / "output")
+    mock_xlsx = digest_path or (resolved_output_dir / "mock_tender_digest.xlsx")
     if not mock_xlsx.exists():
         create_mock_excel_report(mock_xlsx)
 
@@ -293,7 +294,6 @@ def run_demo_pipeline(
     ai_tenders = process_rfp_emails(rfp_emails, regions_map, team_roster, force_mock=force_mock)
 
     combined = deduplicate_tenders(excel_tenders + ai_tenders)
-    resolved_output_dir = output_dir or (project_root / "output")
     json_path, csv_path, draft_count = export_outputs(combined, resolved_output_dir)
 
     return {

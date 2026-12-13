@@ -173,7 +173,7 @@ def test_gemini_integration_validation_and_fallback(monkeypatch: pytest.MonkeyPa
                 "estimated_budget_currency": "PLN",
                 "cpv_guess": "43210000-8",
                 "win_probability_score": 82,
-                "risk_flags": [],
+                "risk_flags": "CUSTOM_FLAG",
                 "recommended_action": "Quote",
             }
         )
@@ -182,6 +182,7 @@ def test_gemini_integration_validation_and_fallback(monkeypatch: pytest.MonkeyPa
     ok_res = analyze_email(email, force_mock=False)
     assert ok_res.ai_mode == "gemini"
     assert ok_res.equipment_category == "maszyny_ziemne"
+    assert "CUSTOM_FLAG" in ok_res.risk_flags
     assert "SHORT_DEADLINE" in ok_res.risk_flags
     assert "secret-gemini-key" not in captured_urls[0]
     assert captured_headers[0]["x-goog-api-key"] == "secret-gemini-key"
@@ -206,3 +207,48 @@ def test_gemini_integration_validation_and_fallback(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr("src.ai_triage.requests.post", fake_timeout)
     timeout_res = analyze_email(email, force_mock=False)
     assert timeout_res.ai_mode == "heuristic-fallback"
+
+
+def test_wozidla_category_and_cpv() -> None:
+    res = analyze_email(
+        {
+            "message_id": "woz-1",
+            "from": "kopalnia@example.com",
+            "subject": "Zapytanie ofertowe: wozidło technologiczne 30t",
+            "body": "Dostawa w woj. dolnośląskim. Termin: 2026-12-28.",
+        },
+        force_mock=True,
+    )
+    assert res.is_relevant is True
+    assert res.equipment_category == "wozidla"
+    assert res.cpv_guess.startswith("34142000")
+
+
+def test_heuristic_triage_exclusions_and_warranty_mock() -> None:
+    excluded = analyze_email(
+        {
+            "message_id": "excl-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: wynajem ładowarki kołowej",
+            "body": "Wynajem na 3 miesiące w woj. mazowieckim. Termin: 2026-12-28.",
+        },
+        force_mock=True,
+    )
+    assert excluded.is_relevant is False
+    assert "EXCLUDED_TYPE" in excluded.risk_flags
+    assert "wynajem" in excluded.recommended_action.lower()
+
+    warranty_rfp = analyze_email(
+        {
+            "message_id": "msg-rfp-2026-001",
+            "from": "przetargi@infra-budowa.example",
+            "subject": "Zaproszenie do złożenia oferty: Dostawa koparki gąsienicowej 25t",
+            "body": (
+                "Miejsce realizacji: Kraków, woj. małopolskie. "
+                "Prosimy o informacje o warunkach gwarancji serwisowej. Termin: 2026-12-22."
+            ),
+        },
+        force_mock=True,
+    )
+    assert warranty_rfp.is_relevant is True
+    assert "EXCLUDED_TYPE" not in warranty_rfp.risk_flags
