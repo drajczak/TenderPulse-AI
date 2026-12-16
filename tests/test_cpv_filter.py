@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from src.cpv_filter import evaluate_tender_row
 
 
@@ -36,3 +38,25 @@ def test_cpv_filter_warranty_exception_and_leasing_flag() -> None:
 
     tires = evaluate_tender_row("Dostawa opon do wozideł", ["34142000-0"])
     assert tires.accepted is False
+
+
+@pytest.mark.parametrize(
+    ("title", "expected_accepted"),
+    [
+        ("Dostawa koparki. Wykonawca zapewni naprawy gwarancyjne w ciągu 48 h", True),
+        (
+            "Dostawa koparki. Koszt przeglądów okresowych w okresie gwarancji po stronie Wykonawcy",
+            True,
+        ),
+        ("Dostawa koparki oraz usługi serwisowe w okresie gwarancji", True),
+        ("Naprawa koparki CAT 320", False),
+        ("Przegląd techniczny ładowarki", False),
+        ("Świadczenie usług serwisowych floty", False),
+    ],
+)
+def test_cpv_filter_warranty_phrases_vs_standalone_services(
+    title: str,
+    expected_accepted: bool,
+) -> None:
+    res = evaluate_tender_row(title, ["43261000-0"])
+    assert res.accepted is expected_accepted

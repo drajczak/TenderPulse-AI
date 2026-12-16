@@ -3,6 +3,58 @@
   "nodes": [
     {
       "parameters": {
+        "content": "## 1 · Intake & AI Triage\n\nGmail polling → FastAPI `/webhook/process-email` (Gemini, heuristic fallback, Pydantic-validated). Returns `accepted`, `triage`, `routing`, `sheet_row`.",
+        "height": 300,
+        "width": 760,
+        "color": 7
+      },
+      "id": "sticky-intake",
+      "name": "Sticky Note — Intake & AI Triage",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-60, 180]
+    },
+    {
+      "parameters": {
+        "content": "## 2 · Direct RFP\n\nDraft to the regional sales rep (PH), service/specialist in CC. Flatten `sheet_row` for the tracker.",
+        "height": 440,
+        "width": 420,
+        "color": 4
+      },
+      "id": "sticky-direct-rfp",
+      "name": "Sticky Note — Direct RFP",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [740, -40]
+    },
+    {
+      "parameters": {
+        "content": "## 3 · Excel Digest\n\nRe-attach the .xlsx, upload to `/webhook/process-digest` (row-9 headers, CPV + exclusion filter), split into rows. Irrelevant mail is archived.",
+        "height": 400,
+        "width": 1080,
+        "color": 5
+      },
+      "id": "sticky-excel-digest",
+      "name": "Sticky Note — Excel Digest",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [740, 400]
+    },
+    {
+      "parameters": {
+        "content": "## 4 · Tracker\n\n`appendOrUpdate` on `ID`, so re-delivered emails don't create duplicates.",
+        "height": 300,
+        "width": 300,
+        "color": 6
+      },
+      "id": "sticky-tracker",
+      "name": "Sticky Note — Tracker",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1830, 140]
+    },
+    {
+      "parameters": {
         "pollTimes": {
           "item": [
             {
@@ -15,13 +67,14 @@
         },
         "options": {
           "downloadAttachments": true
-        }
+        },
+        "simple": false
       },
       "id": "gmail-trigger",
       "name": "Gmail Trigger (New Tender / RFP)",
       "type": "n8n-nodes-base.gmailTrigger",
       "typeVersion": 1.1,
-      "position": [180, 300]
+      "position": [0, 320]
     },
     {
       "parameters": {
@@ -38,14 +91,16 @@
         },
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ message_id: $json.id, from: $json.from, subject: $json.subject, body: $json.textPlain || $json.snippet, received_at: $json.date, has_attachments: Boolean($json.attachments && $json.attachments.length) }) }}",
+        "jsonBody": "={{ JSON.stringify({ message_id: $json.id, from: $json.from?.value?.[0]?.address || $json.from?.text || '', subject: $json.subject || '', body: $json.text || $json.snippet || '', received_at: $json.date, has_attachments: Object.keys($binary || {}).length > 0 }) }}",
         "options": {}
       },
       "id": "ai-triage-http",
       "name": "TenderPulse AI Triage & Routing",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [440, 300]
+      "position": [260, 320],
+      "notes": "Calls FastAPI /webhook/process-email for AI/heuristic triage and regional PH/WS routing.",
+      "notesInFlow": true
     },
     {
       "parameters": {
@@ -74,7 +129,23 @@
       "name": "Is Qualified Tender?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [700, 300]
+      "position": [520, 320]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "={{ '[TenderPulse AI] ' + $json.triage.title }}",
+        "message": "={{ 'Assigned PH: ' + $json.routing.ph_name + ' | Win Score: ' + $json.triage.win_probability_score + '/100 | Deadline: ' + ($json.triage.submission_deadline || 'brak terminu') }}",
+        "options": {
+          "sendTo": "={{ $json.routing.ph_email }}",
+          "ccList": "={{ $json.routing.cc_emails.join(',') }}"
+        }
+      },
+      "id": "gmail-draft",
+      "name": "Create Sales Rep Gmail Draft",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [800, 80]
     },
     {
       "parameters": {
@@ -84,7 +155,9 @@
       "name": "Extract Sheet Row",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [960, 160]
+      "position": [800, 260],
+      "notes": "Flattens the nested sheet_row object into top-level columns for Google Sheets upsert.",
+      "notesInFlow": true
     },
     {
       "parameters": {
@@ -92,12 +165,12 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict"
+            "typeValidation": "loose"
           },
           "conditions": [
             {
               "id": "digest-check",
-              "leftValue": "={{ $json.next_step }}",
+              "leftValue": "={{ $json.next_step ?? '' }}",
               "rightValue": "",
               "operator": {
                 "type": "string",
@@ -113,7 +186,29 @@
       "name": "Is Excel Digest?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [700, 520]
+      "position": [800, 520]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => ({ json: item.json, binary: $('Gmail Trigger (New Tender / RFP)').item.binary }));"
+      },
+      "id": "reattach-digest-binary",
+      "name": "Reattach Digest Binary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1060, 460],
+      "notes": "Restores the original .xlsx binary attachment from Gmail Trigger after HTTP JSON triage.",
+      "notesInFlow": true
+    },
+    {
+      "parameters": {},
+      "id": "archive-ignore",
+      "name": "Archive / Ignore",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [1060, 640],
+      "notes": "Terminal no-op for irrelevant or excluded emails that do not require follow-up.",
+      "notesInFlow": true
     },
     {
       "parameters": {
@@ -145,7 +240,9 @@
       "name": "Upload Excel Digest",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [960, 520]
+      "position": [1320, 460],
+      "notes": "Uploads the .xlsx digest to /webhook/process-digest for CPV and exclusion filtering.",
+      "notesInFlow": true
     },
     {
       "parameters": {
@@ -155,7 +252,9 @@
       "name": "Extract Digest Rows",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1180, 520]
+      "position": [1580, 460],
+      "notes": "Splits the accepted rows array into individual items matching the sheet_row schema.",
+      "notesInFlow": true
     },
     {
       "parameters": {
@@ -175,23 +274,9 @@
       "name": "Google Sheets (Deduplicated Upsert)",
       "type": "n8n-nodes-base.googleSheets",
       "typeVersion": 4.5,
-      "position": [1320, 220]
-    },
-    {
-      "parameters": {
-        "resource": "draft",
-        "subject": "={{ '[TenderPulse AI] ' + $json.triage.title }}",
-        "message": "={{ 'Assigned PH: ' + $json.routing.ph_name + ' | Win Score: ' + $json.triage.win_probability_score + '/100 | Deadline: ' + ($json.triage.submission_deadline || 'brak terminu') }}",
-        "options": {
-          "toList": "={{ $json.routing.ph_email }}",
-          "ccList": "={{ $json.routing.cc_emails.join(',') }}"
-        }
-      },
-      "id": "gmail-draft",
-      "name": "Create Sales Rep Gmail Draft",
-      "type": "n8n-nodes-base.gmail",
-      "typeVersion": 2.1,
-      "position": [960, 340]
+      "position": [1840, 260],
+      "notes": "Upserts qualified tenders into the Tenders sheet keyed by ID to prevent duplicates.",
+      "notesInFlow": true
     }
   ],
   "connections": {
@@ -221,12 +306,12 @@
       "main": [
         [
           {
-            "node": "Extract Sheet Row",
+            "node": "Create Sales Rep Gmail Draft",
             "type": "main",
             "index": 0
           },
           {
-            "node": "Create Sales Rep Gmail Draft",
+            "node": "Extract Sheet Row",
             "type": "main",
             "index": 0
           }
@@ -252,6 +337,24 @@
       ]
     },
     "Is Excel Digest?": {
+      "main": [
+        [
+          {
+            "node": "Reattach Digest Binary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Archive / Ignore",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reattach Digest Binary": {
       "main": [
         [
           {

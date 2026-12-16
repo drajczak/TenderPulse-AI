@@ -111,7 +111,7 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
 
     tender = ProcessedTender(
         tender_id=triage.message_id,
-        source=f"RFP Email ({triage.ai_mode})",
+        source=f"direct_rfp_ai ({triage.ai_mode})",
         title=triage.title,
         category=triage.equipment_category,
         cpv=triage.cpv_guess,
@@ -134,8 +134,11 @@ def process_email_webhook(event: IncomingEmailEvent) -> dict[str, Any]:
     }
 
 
+_CHUNK_BYTES = 64 * 1024
+
+
 @app.post("/webhook/process-digest", dependencies=[Depends(verify_webhook_secret)])
-async def process_digest_webhook(
+def process_digest_webhook(
     file: Annotated[UploadFile, File(...)],
 ) -> dict[str, Any]:
     """Parse an uploaded .xlsx tender digest and return flat Google Sheets rows."""
@@ -146,18 +149,22 @@ async def process_digest_webhook(
             detail="Only .xlsx files are supported.",
         )
 
-    content = await file.read()
-    if len(content) > _MAX_DIGEST_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail="Uploaded file exceeds 10 MB limit.",
-        )
-
     tmp_path: Path | None = None
     try:
+        total_bytes = 0
         with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
-            tmp.write(content)
             tmp_path = Path(tmp.name)
+            while True:
+                chunk = file.file.read(_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > _MAX_DIGEST_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail="Uploaded file exceeds 10 MB limit.",
+                    )
+                tmp.write(chunk)
         tenders = parse_excel_digest(tmp_path, REGIONS_MAP, TEAM_ROSTER)
     finally:
         if tmp_path is not None and tmp_path.exists():

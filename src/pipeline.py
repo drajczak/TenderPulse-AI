@@ -6,13 +6,14 @@ import csv
 import json
 import re
 from dataclasses import asdict, dataclass, replace
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
 from unidecode import unidecode
 
-from src.ai_triage import analyze_email
+from src.ai_triage import analyze_email, normalize_date
 from src.cpv_filter import evaluate_tender_row
 from src.mock_generator import create_mock_excel_report
 from src.territorial_mapper import load_json, map_territory, slugify
@@ -21,7 +22,7 @@ from src.territorial_mapper import load_json, map_territory, slugify
 @dataclass(frozen=True)
 class ProcessedTender:
     tender_id: str
-    source: str  # "excel_digest" | "direct_rfp_ai"
+    source: str  # "excel_digest" | "direct_rfp_ai (<ai_mode>)"
     title: str
     category: str
     cpv: str
@@ -60,6 +61,16 @@ def _cell_value(row: tuple[Any, ...], col_idx: dict[str, int], col_name: str) ->
     return str(row[idx] or "").strip() if idx is not None and idx < len(row) else ""
 
 
+def _normalize_excel_deadline(raw_val: Any) -> str:
+    if isinstance(raw_val, datetime):
+        return raw_val.date().isoformat()
+    if isinstance(raw_val, date):
+        return raw_val.isoformat()
+    if isinstance(raw_val, str):
+        return normalize_date(raw_val)
+    return ""
+
+
 def parse_excel_digest(
     xlsx_path: Path,
     regions_map: dict,
@@ -67,53 +78,60 @@ def parse_excel_digest(
     header_row: int = 9,
 ) -> list[ProcessedTender]:
     """Read an Excel digest starting at header_row, filter by CPV, and assign territory."""
-    wb = load_workbook(xlsx_path, data_only=True)
-    ws = wb.active
+    wb = load_workbook(xlsx_path, read_only=True, data_only=True)
+    try:
+        ws = wb.active
 
-    headers = [str(cell.value or "").strip() for cell in ws[header_row]]
-    col_idx = {name: idx for idx, name in enumerate(headers)}
+        header_rows = list(ws.iter_rows(min_row=header_row, max_row=header_row, values_only=True))
+        headers = [str(val or "").strip() for val in (header_rows[0] if header_rows else ())]
+        col_idx = {name: idx for idx, name in enumerate(headers)}
 
-    results: list[ProcessedTender] = []
-    for row in ws.iter_rows(min_row=header_row + 1, values_only=True):
-        if not any(row):
-            continue
+        results: list[ProcessedTender] = []
+        for row in ws.iter_rows(min_row=header_row + 1, values_only=True):
+            if not any(row):
+                continue
 
-        tender_id = _cell_value(row, col_idx, "ID")
-        title = _cell_value(row, col_idx, "Tytuł")
-        cpv_raw = _cell_value(row, col_idx, "CPV")
-        woj = _cell_value(row, col_idx, "Województwo")
-        county = _cell_value(row, col_idx, "Powiat")
-        deadline = _cell_value(row, col_idx, "Termin")
-        link = _cell_value(row, col_idx, "Link")
+            tender_id = _cell_value(row, col_idx, "ID")
+            title = _cell_value(row, col_idx, "Tytuł")
+            cpv_raw = _cell_value(row, col_idx, "CPV")
+            woj = _cell_value(row, col_idx, "Województwo")
+            county = _cell_value(row, col_idx, "Powiat")
+            dl_idx = col_idx.get("Termin")
+            raw_deadline = row[dl_idx] if dl_idx is not None and dl_idx < len(row) else None
+            deadline = _normalize_excel_deadline(raw_deadline)
+            link = _cell_value(row, col_idx, "Link")
 
-        check = evaluate_tender_row(title=title, cpv_codes=[cpv_raw])
-        if not check.accepted or not check.category:
-            continue
+            cpv_codes = [code for code in re.split(r"[,;\s]+", cpv_raw) if code]
+            check = evaluate_tender_row(title=title, cpv_codes=cpv_codes)
+            if not check.accepted or not check.category:
+                continue
 
-        routing = map_territory(woj, county, check.category, regions_map, team_roster)
-        flags = list(check.flags)
-        if routing.is_fallback:
-            flags.append("ROUTING_FALLBACK")
-        results.append(
-            ProcessedTender(
-                tender_id=tender_id,
-                source="excel_digest",
-                title=title,
-                category=check.category,
-                cpv=cpv_raw,
-                voivodeship=woj,
-                county=county,
-                deadline=deadline,
-                ph_code=routing.ph_code,
-                ph_email=routing.ph_email,
-                ws_code=routing.ws_code,
-                cc_emails=list(routing.cc_emails),
-                win_score=None,
-                risk_flags=flags,
-                link=link,
+            routing = map_territory(woj, county, check.category, regions_map, team_roster)
+            flags = list(check.flags)
+            if routing.is_fallback:
+                flags.append("ROUTING_FALLBACK")
+            results.append(
+                ProcessedTender(
+                    tender_id=tender_id,
+                    source="excel_digest",
+                    title=title,
+                    category=check.category,
+                    cpv=cpv_raw,
+                    voivodeship=woj,
+                    county=county,
+                    deadline=deadline,
+                    ph_code=routing.ph_code,
+                    ph_email=routing.ph_email,
+                    ws_code=routing.ws_code,
+                    cc_emails=list(routing.cc_emails),
+                    win_score=None,
+                    risk_flags=flags,
+                    link=link,
+                )
             )
-        )
-    return results
+        return results
+    finally:
+        wb.close()
 
 
 def process_rfp_emails(

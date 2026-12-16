@@ -11,7 +11,8 @@ import logging
 import os
 import re
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Literal
 
 import requests
@@ -109,13 +110,34 @@ VOIVODESHIPS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("Zachodniopomorskie", ("zachodniopomorsk", "szczecin"), "Szczecin"),
 )
 
-_REGION_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
+_CITY_SUFFIX_RE = r"(?:a|e|i|u|y|ie|ia|iu|em|iem|ach|om)?"
+
+def _is_voivodeship_token(token: str, tokens: tuple[str, ...]) -> bool:
+    return token == tokens[0] or (" " in token and ("pomorsk" in token or "mazursk" in token))
+
+
+_VOIVODESHIP_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
     (re.compile(rf"\b{re.escape(token)}\w*\b"), canonical, default_city)
     for token, canonical, default_city in sorted(
         (
             (token, canonical, default_city)
             for canonical, tokens, default_city in VOIVODESHIPS
             for token in tokens
+            if _is_voivodeship_token(token, tokens)
+        ),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+)
+
+_CITY_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = tuple(
+    (re.compile(rf"\b{re.escape(token)}{_CITY_SUFFIX_RE}\b"), canonical, default_city)
+    for token, canonical, default_city in sorted(
+        (
+            (token, canonical, default_city)
+            for canonical, tokens, default_city in VOIVODESHIPS
+            for token in tokens
+            if not _is_voivodeship_token(token, tokens)
         ),
         key=lambda item: len(item[0]),
         reverse=True,
@@ -138,10 +160,11 @@ def _extract_county(text: str, canonical_woj: str, default_city: str) -> str:
 
 def _extract_region(text: str) -> tuple[str, str]:
     norm = unidecode(text).lower()
-    for pattern, canonical, default_city in _REGION_PATTERNS:
-        if pattern.search(norm):
-            county = _extract_county(text, canonical, default_city)
-            return canonical, county
+    for pattern_group in (_VOIVODESHIP_PATTERNS, _CITY_PATTERNS):
+        for pattern, canonical, default_city in pattern_group:
+            if pattern.search(norm):
+                county = _extract_county(text, canonical, default_city)
+                return canonical, county
     return "", ""
 
 
@@ -158,12 +181,21 @@ _BUDGET_RE = re.compile(
 )
 
 
-def _normalize_date(raw_date: str) -> str:
-    if re.match(r"^20\d{2}-\d{2}-\d{2}$", raw_date):
-        return raw_date
-    sep = "." if "." in raw_date else "-"
-    day, month, year = raw_date.split(sep)
-    return f"{year}-{month}-{day}"
+def normalize_date(raw_date: str) -> str:
+    """Normalize YYYY-MM-DD or DD.MM.YYYY / DD-MM-YYYY to ISO YYYY-MM-DD, or '' if invalid."""
+    cleaned = raw_date.strip()
+    if re.match(r"^20\d{2}-\d{2}-\d{2}$", cleaned):
+        iso_candidate = cleaned
+    elif re.match(r"^\d{2}[.-]\d{2}[.-]20\d{2}$", cleaned):
+        sep = "." if "." in cleaned else "-"
+        day, month, year = cleaned.split(sep)
+        iso_candidate = f"{year}-{month}-{day}"
+    else:
+        return ""
+    try:
+        return date.fromisoformat(iso_candidate).isoformat()
+    except ValueError:
+        return ""
 
 
 def _extract_deadline(text: str) -> str:
@@ -172,9 +204,9 @@ def _extract_deadline(text: str) -> str:
         window = norm[cue.end() : cue.end() + 60]
         match = _DATE_RE.search(window)
         if match:
-            return _normalize_date(match.group(1))
+            return normalize_date(match.group(1))
     first_match = _DATE_RE.search(norm)
-    return _normalize_date(first_match.group(1)) if first_match else ""
+    return normalize_date(first_match.group(1)) if first_match else ""
 
 
 def _extract_budget(text: str) -> tuple[int | None, str | None]:
@@ -205,6 +237,23 @@ def _extract_budget(text: str) -> tuple[int | None, str | None]:
     return amount, currency
 
 
+def _parse_received_at(raw: str) -> date | None:
+    """Parse received_at from ISO-8601 (with Z or offset), YYYY-MM-DD, or RFC 2822."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    iso_candidate = f"{cleaned[:-1]}+00:00" if cleaned.endswith("Z") else cleaned
+    try:
+        return datetime.fromisoformat(iso_candidate).date()
+    except ValueError:
+        pass
+    try:
+        parsed_rfc = parsedate_to_datetime(cleaned)
+        return parsed_rfc.date()
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
 def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> EmailTriageResult:
     """Apply deterministic risk flags and exclusion checks across both Gemini and heuristic paths."""
     if result.classification != "DIRECT_RFP_INVITATION":
@@ -217,22 +266,45 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
 
     flags = list(dict.fromkeys(result.risk_flags))
     score = result.win_probability_score
+    submission_deadline = result.submission_deadline
 
-    if not result.submission_deadline and "DEADLINE_UNKNOWN" not in flags:
-        flags.append("DEADLINE_UNKNOWN")
-
-    if "piln" in norm or "krotki termin" in norm:
-        if "SHORT_DEADLINE" not in flags:
-            flags.append("SHORT_DEADLINE")
-    elif result.submission_deadline:
+    if submission_deadline:
+        raw_received = str(email_payload.get("received_at") or "").strip()
+        ref_date = _parse_received_at(raw_received)
+        if ref_date is None:
+            if raw_received:
+                logger.debug(
+                    "Could not parse received_at=%r for message_id=%s; using UTC today",
+                    raw_received,
+                    result.message_id,
+                )
+            ref_date = datetime.now(timezone.utc).date()
         try:
-            ref_raw = str(email_payload.get("received_at") or datetime.now(timezone.utc).date().isoformat())
-            ref_date = datetime.fromisoformat(ref_raw).date()
-            dl_date = datetime.strptime(result.submission_deadline, "%Y-%m-%d").date()
-            if (dl_date - ref_date).days <= 5 and "SHORT_DEADLINE" not in flags:
-                flags.append("SHORT_DEADLINE")
+            dl_date = date.fromisoformat(submission_deadline)
+            if dl_date < ref_date:
+                submission_deadline = ""
+                if "DEADLINE_UNKNOWN" not in flags:
+                    flags.append("DEADLINE_UNKNOWN")
+            elif ("piln" in norm or "krotki termin" in norm) or (dl_date - ref_date).days <= 5:
+                if "SHORT_DEADLINE" not in flags:
+                    flags.append("SHORT_DEADLINE")
         except ValueError:
-            pass
+            logger.debug(
+                "Invalid submission_deadline=%r for message_id=%s",
+                submission_deadline,
+                result.message_id,
+            )
+            submission_deadline = ""
+
+    if not submission_deadline:
+        if "DEADLINE_UNKNOWN" not in flags:
+            flags.append("DEADLINE_UNKNOWN")
+        if (
+            not result.submission_deadline
+            and ("piln" in norm or "krotki termin" in norm)
+            and "SHORT_DEADLINE" not in flags
+        ):
+            flags.append("SHORT_DEADLINE")
 
     if not result.voivodeship and "REGION_UNKNOWN" not in flags:
         flags.append("REGION_UNKNOWN")
@@ -255,6 +327,7 @@ def _postprocess(result: EmailTriageResult, email_payload: dict[str, Any]) -> Em
 
     return replace(
         result,
+        submission_deadline=submission_deadline,
         is_relevant=is_relevant,
         win_probability_score=score,
         risk_flags=tuple(flags),

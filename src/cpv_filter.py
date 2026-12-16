@@ -19,9 +19,13 @@ TARGET_CPV_CATEGORIES: dict[str, str] = {
 }
 
 CONTEXTUAL_ALLOW_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bnapraw\w*\s+gwarancyjn\w*\b"),
+    re.compile(r"\bprzeglad\w*(?:\s+\w+){0,2}\s+(?:w\s+okresie\s+)?gwarancj\w*\b"),
+    re.compile(r"\buslug\w*\s+serwisow\w*\s+w\s+okresie\s+gwarancj\w*\b"),
+    re.compile(r"\bw\s+okresie\s+gwarancj\w*\b"),
     re.compile(r"\bserwis\w*\s+gwarancyjn\w*\b"),
+    re.compile(r"\bgwarancj\w*\s+serwisow\w*\b"),
     re.compile(r"\b(?:wraz\s+)?z\s+serwisem\b"),
-    re.compile(r"\bgwarancj\w*\b"),
 )
 
 EXCLUSION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (

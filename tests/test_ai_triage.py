@@ -46,6 +46,9 @@ def test_ai_triage_mock_fallback_and_noise_rejection() -> None:
         ("Projekt realizowany w kujawsko-pomorskim.", "Kujawsko-Pomorskie", "Bydgoszcz", False),
         ("Obszar: warmińsko-mazurskie.", "Warmińsko-Mazurskie", "Olsztyn", False),
         ("Dostawa w mazowieckiem, pow. radom.", "Mazowieckie", "Radom", False),
+        ("Tarnowskie Góry, woj. śląskie.", "Śląskie", "Katowice", False),
+        ("Radomsko, woj. łódzkie.", "Łódzkie", "Łódź", False),
+        ("Dostawa do Tarnowa.", "Małopolskie", "Kraków", False),
         ("Dostawa koparki bez wskazanej lokalizacji.", "", "", True),
     ],
 )
@@ -61,6 +64,7 @@ def test_region_extraction_all_voivodeships_and_unknown(
             "from": "buyer@example.com",
             "subject": "Zapytanie ofertowe: koparka 20t",
             "body": f"{text_snippet} Termin: 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -108,6 +112,7 @@ def test_budget_extraction_pln_and_eur(
             "from": "buyer@example.com",
             "subject": "Zapytanie ofertowe: koparka 22t",
             "body": f"Woj. mazowieckie. {budget_text} Termin: 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -123,6 +128,7 @@ def test_deadline_prefers_cue_window_over_publication_date() -> None:
             "from": "buyer@example.com",
             "subject": "Przetarg na koparkę",
             "body": "Ogłoszono dnia 01.12.2026 w woj. małopolskim. Termin składania ofert: 22.12.2026.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -216,6 +222,7 @@ def test_wozidla_category_and_cpv() -> None:
             "from": "kopalnia@example.com",
             "subject": "Zapytanie ofertowe: wozidło technologiczne 30t",
             "body": "Dostawa w woj. dolnośląskim. Termin: 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -231,6 +238,7 @@ def test_heuristic_triage_exclusions_and_warranty_mock() -> None:
             "from": "buyer@example.com",
             "subject": "Zapytanie ofertowe: wynajem ładowarki kołowej",
             "body": "Wynajem na 3 miesiące w woj. mazowieckim. Termin: 2026-12-28.",
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
@@ -247,8 +255,61 @@ def test_heuristic_triage_exclusions_and_warranty_mock() -> None:
                 "Miejsce realizacji: Kraków, woj. małopolskie. "
                 "Prosimy o informacje o warunkach gwarancji serwisowej. Termin: 2026-12-22."
             ),
+            "received_at": "2026-12-13T09:00:00Z",
         },
         force_mock=True,
     )
     assert warranty_rfp.is_relevant is True
     assert "EXCLUDED_TYPE" not in warranty_rfp.risk_flags
+
+
+@pytest.mark.parametrize(
+    "received_at",
+    [
+        "2026-12-13T09:00:00Z",
+        "2026-12-13T09:00:00+02:00",
+        "2026-12-13",
+        "Sun, 13 Dec 2026 09:00:00 +0100",
+    ],
+)
+def test_received_at_formats_trigger_short_deadline(received_at: str) -> None:
+    res = analyze_email(
+        {
+            "message_id": "rec-fmt-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 22t",
+            "body": "Dostawa w woj. mazowieckim. Termin składania ofert: 2026-12-15.",
+            "received_at": received_at,
+        },
+        force_mock=True,
+    )
+    assert "SHORT_DEADLINE" in res.risk_flags
+
+
+def test_past_and_invalid_deadlines() -> None:
+    past = analyze_email(
+        {
+            "message_id": "past-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 22t",
+            "body": "Ogłoszono 01.12.2026. Dostawa w woj. mazowieckim.",
+            "received_at": "2026-12-13",
+        },
+        force_mock=True,
+    )
+    assert past.submission_deadline == ""
+    assert "DEADLINE_UNKNOWN" in past.risk_flags
+    assert "SHORT_DEADLINE" not in past.risk_flags
+
+    invalid = analyze_email(
+        {
+            "message_id": "inv-1",
+            "from": "buyer@example.com",
+            "subject": "Zapytanie ofertowe: koparka 22t",
+            "body": "Dostawa w woj. mazowieckim. Termin: 32.13.2026.",
+            "received_at": "2026-12-13",
+        },
+        force_mock=True,
+    )
+    assert invalid.submission_deadline == ""
+    assert "DEADLINE_UNKNOWN" in invalid.risk_flags
